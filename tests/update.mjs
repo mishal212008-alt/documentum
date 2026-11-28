@@ -27,7 +27,7 @@ const server = createServer(async (req, res) => {
     res.end('<title>Seed</title>')
     return
   }
-  if (!/^\/documentum\/(?:[\w.-]+\/)*[\w.-]*$/.test(path) || path.includes('..')) {
+  if (!/^\/documentum\/(?:[\w.@-]+\/)*[\w.@-]*$/.test(path) || path.includes('..')) {
     res.writeHead(404).end()
     return
   }
@@ -111,15 +111,42 @@ try {
     await page.evaluate(async () => (await navigator.serviceWorker.ready).scope),
     url + '/documentum/',
   )
+  const manifest = await (await context.request.get(url + '/documentum/manifest.webmanifest')).json()
+  assert.equal(manifest.scope, './')
+  assert.equal(manifest.start_url, './')
+  assert.equal(manifest.display, 'standalone')
+  assert.ok(manifest.icons.some((icon) => icon.purpose === 'maskable'))
+  await page.locator('.sidebar').getByRole('button', { name: 'Профиль', exact: true }).click()
+  await page.getByText('Версия приложения').waitFor()
+  await page.getByRole('button', { name: 'Проверить обновления' }).click()
+  await page.getByText('Новых версий нет.').waitFor()
+  await nav.click()
+  await page.getByRole('button', { name: /Сохранённый до обновления.*Личные/ }).click()
+  await page.getByRole('button', { name: 'Редактор', exact: true }).click()
   released = true
-  await page.evaluate(async () => {
-    const changed = new Promise((resolve) =>
-      navigator.serviceWorker.addEventListener('controllerchange', () => resolve(true), { once: true }),
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await page.getByText('Доступна новая версия', { exact: true }).waitFor()
+  assert.ok(!(await page.title()).includes(marker))
+  await page.evaluate(() => {
+    const originalPut = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'documents') throw new DOMException('Test write failure', 'QuotaExceededError')
+      return originalPut.apply(this, args)
+    }
+    window.addEventListener(
+      'test:resume-writes',
+      () => {
+        IDBObjectStore.prototype.put = originalPut
+      },
+      { once: true },
     )
-    window.dispatchEvent(new Event('online'))
-    await changed
   })
-  await page.reload()
+  await page.getByRole('textbox', { name: 'Текст документа' }).fill('Черновик сохранён перед обновлением')
+  await page.getByRole('button', { name: 'Обновить сейчас' }).click()
+  await page.getByRole('alert').filter({ hasText: 'Обновление отложено' }).waitFor()
+  assert.ok(!(await page.title()).includes(marker))
+  await page.evaluate(() => window.dispatchEvent(new Event('test:resume-writes')))
+  await page.getByRole('button', { name: 'Обновить сейчас' }).click()
   await page.waitForFunction((marker) => document.title.includes(marker), marker)
   await context.setOffline(true)
   await page.reload()
@@ -127,7 +154,7 @@ try {
   await nav.click()
   await page.getByRole('button', { name: /Сохранённый до обновления.*Личные/ }).click()
   await page.locator('main').getByRole('button', { name: 'Предпросмотр', exact: true }).click()
-  await page.getByText('Содержимое прежней версии', { exact: true }).waitFor()
+  await page.getByText('Черновик сохранён перед обновлением', { exact: true }).waitFor()
   assert.deepEqual(errors, [])
   console.log('Размещение в подпапке, перенос IndexedDB v1 → v2 и обновление PWA с сохранением данных — OK')
 } finally {

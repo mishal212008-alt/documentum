@@ -75,7 +75,8 @@ import { Paper } from './paper'
 import { SecurityGate, VaultSettings } from './security'
 import { decryptBackup, encryptedBackup } from './vault'
 import './style.css'
-import './pwa'
+import { UpdateNotice, UpdateSettings } from './pwa-controls'
+import { discardDocumentWrites, persistDocument } from './draft-writes'
 
 const categoryIcons = [Building2, Scale, BriefcaseBusiness, GraduationCap, UserRound]
 const sections = [
@@ -1036,7 +1037,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
     })
   const apply = async (next: DocumentRecord) => {
     setDocuments((items) => [next, ...items.filter((item) => item.id !== next.id)])
-    await db.documents.put(next)
+    await persistDocument(next)
   }
   const open = (id: string) => {
     setActive(id)
@@ -1647,6 +1648,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
                   <section className="profile-section">
                     {heading('Настройки')}
                     <div className="panel sheet-list">
+                      <UpdateSettings />
                       <button onClick={() => setSheet('theme')}>
                         <Sun size={19} /> Внешний вид <ChevronRight size={16} />
                       </button>
@@ -1703,6 +1705,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
                                   return decryptBackup(raw, password)
                                 })
                                 .then(restore)
+                                .then(() => discardDocumentWrites())
                                 .then(hydrate)
                                 .then(() => notice('Резервная копия восстановлена'))
                                 .catch((error) =>
@@ -1720,6 +1723,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
                         onClick={() => {
                           if (confirm('Безвозвратно удалить все документы, профили и настройки?'))
                             void clearData()
+                              .then(() => discardDocumentWrites())
                               .then(hydrate)
                               .then(() => notice('Локальные данные удалены'))
                               .catch(() => notice('Не удалось удалить данные'))
@@ -1990,6 +1994,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
                     if (confirm('Удалить документ без возможности восстановления?'))
                       void db.documents
                         .delete(menus.id)
+                        .then(() => discardDocumentWrites(menus.id))
                         .then(() => {
                           setDocuments((items) => items.filter((item) => item.id !== menus.id))
                           setMenu('')
@@ -2083,5 +2088,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
   )
 }
 createRoot(document.getElementById('root')!).render(
-  <SecurityGate>{(security) => <App security={security} />}</SecurityGate>,
+  <UpdateNotice>
+    <SecurityGate>{(security) => <App security={security} />}</SecurityGate>
+  </UpdateNotice>,
 )

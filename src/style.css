@@ -1293,3 +1293,33 @@ select {
   font-size: 24px;
   margin: 10px 0;
 }
+
+.update-settings p {
+  margin: 5px 9px;
+  font-size: 13px;
+}
+.update-notice {
+  position: fixed;
+  z-index: 100;
+  right: 16px;
+  bottom: 18px;
+  max-width: min(520px, calc(100% - 32px));
+  padding: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 8px 24px #16162b32;
+}
+.update-notice p {
+  margin-top: 4px;
+  font-size: 13px;
+}
+@media (max-width: 840px) {
+  .update-notice {
+    bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+}
