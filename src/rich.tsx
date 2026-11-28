@@ -1,0 +1,268 @@
+import DOMPurify from 'dompurify'
+import { useEffect, useRef } from 'react'
+import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Italic,
+  List,
+  ListOrdered,
+  Redo2,
+  Table2,
+  Underline,
+  Undo2,
+} from 'lucide-react'
+
+export type Run = { text: string; bold?: boolean; italic?: boolean; underline?: boolean }
+export type Alignment = 'left' | 'center' | 'right' | 'justify'
+export type Block =
+  | { type: 'paragraph'; runs: Run[]; align: Alignment; list?: 'bullet' | 'number'; index?: number }
+  | { type: 'table'; rows: string[][] }
+  | { type: 'break' }
+export const escape = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+export const textToRich = (value: string) =>
+  value
+    .split('\n')
+    .map((line) => (line === '\f' ? '<hr>' : `<p>${escape(line) || '<br>'}</p>`))
+    .join('')
+export function sanitizeRich(html: string) {
+  const clean = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: [
+      'p',
+      'div',
+      'br',
+      'b',
+      'strong',
+      'i',
+      'em',
+      'u',
+      'span',
+      'ol',
+      'ul',
+      'li',
+      'table',
+      'tbody',
+      'thead',
+      'tfoot',
+      'tr',
+      'td',
+      'th',
+      'hr',
+    ],
+    ALLOWED_ATTR: ['style', 'align'],
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+  })
+  const root = document.createElement('div')
+  root.innerHTML = clean
+  root.querySelectorAll<HTMLElement>('[style],[align]').forEach((element) => {
+    const style = element.style
+    const align = style.textAlign || element.getAttribute('align') || ''
+    const bold = style.fontWeight === 'bold' || Number(style.fontWeight) >= 600
+    const italic = style.fontStyle === 'italic'
+    const underline = style.textDecorationLine.includes('underline')
+    element.removeAttribute('style')
+    element.removeAttribute('align')
+    if (['left', 'center', 'right', 'justify'].includes(align)) element.style.textAlign = align
+    if (bold) element.style.fontWeight = 'bold'
+    if (italic) element.style.fontStyle = 'italic'
+    if (underline) element.style.textDecoration = 'underline'
+  })
+  return root.innerHTML
+}
+export function readBlocks(body: string, rich?: string): Block[] {
+  if (rich === undefined)
+    return body
+      .split('\n')
+      .map((text) =>
+        text === '\f' ? { type: 'break' } : { type: 'paragraph', runs: [{ text }], align: 'left' },
+      )
+  const root = document.createElement('div')
+  root.innerHTML = sanitizeRich(rich)
+  const blocks: Block[] = []
+  const readRuns = (node: Node, style: Omit<Run, 'text'> = {}): Run[] => {
+    if (node.nodeType === Node.TEXT_NODE) return [{ text: node.textContent || '', ...style }]
+    if (!(node instanceof HTMLElement)) return []
+    if (node.tagName === 'BR') return [{ text: '\n', ...style }]
+    const marks = {
+      bold: style.bold || ['B', 'STRONG'].includes(node.tagName) || node.style.fontWeight === 'bold',
+      italic: style.italic || ['I', 'EM'].includes(node.tagName) || node.style.fontStyle === 'italic',
+      underline: style.underline || node.tagName === 'U' || node.style.textDecoration === 'underline',
+    }
+    return Array.from(node.childNodes).flatMap((child) => readRuns(child, marks))
+  }
+  const paragraph = (node: Node, list?: 'bullet' | 'number', index?: number): Block => ({
+    type: 'paragraph',
+    runs: readRuns(node),
+    align: ((node instanceof HTMLElement && node.style.textAlign) || 'left') as Alignment,
+    list,
+    index,
+  })
+  const walk = (node: Node) => {
+    if (!(node instanceof HTMLElement)) {
+      if (node.textContent?.trim()) blocks.push(paragraph(node))
+      return
+    }
+    if (node.tagName === 'HR') {
+      blocks.push({ type: 'break' })
+      return
+    }
+    if (node instanceof HTMLTableElement) {
+      blocks.push({
+        type: 'table',
+        rows: Array.from(node.rows, (row) => Array.from(row.cells, (cell) => cell.textContent || '')),
+      })
+      return
+    }
+    if (['UL', 'OL'].includes(node.tagName)) {
+      Array.from(node.children).forEach((child, index) =>
+        blocks.push(paragraph(child, node.tagName === 'UL' ? 'bullet' : 'number', index + 1)),
+      )
+      return
+    }
+    if (
+      node.tagName === 'DIV' &&
+      Array.from(node.children).some((child) =>
+        ['DIV', 'P', 'TABLE', 'HR', 'OL', 'UL'].includes(child.tagName),
+      )
+    ) {
+      node.childNodes.forEach(walk)
+      return
+    }
+    blocks.push(paragraph(node))
+  }
+  let inline: Node[] = []
+  const flush = () => {
+    if (inline.length) {
+      blocks.push({ type: 'paragraph', align: 'left', runs: inline.flatMap((node) => readRuns(node)) })
+      inline = []
+    }
+  }
+  root.childNodes.forEach((node) => {
+    if (node instanceof HTMLElement && ['DIV', 'P', 'TABLE', 'HR', 'OL', 'UL'].includes(node.tagName)) {
+      flush()
+      walk(node)
+    } else inline.push(node)
+  })
+  flush()
+  return blocks
+}
+export const listPrefix = (block: Extract<Block, { type: 'paragraph' }>) =>
+  block.list === 'bullet' ? '• ' : block.list === 'number' ? `${block.index}. ` : ''
+export function plainBlocks(blocks: Block[]) {
+  return blocks
+    .map((block) =>
+      block.type === 'break'
+        ? '\f'
+        : block.type === 'table'
+          ? block.rows.map((row) => row.join('\t')).join('\n')
+          : listPrefix(block) +
+            block.runs
+              .map((run) => run.text)
+              .join('')
+              .replace(/\n$/, ''),
+    )
+    .join('\n')
+}
+const actions = [
+  ['bold', 'Полужирный', Bold],
+  ['italic', 'Курсив', Italic],
+  ['underline', 'Подчёркивание', Underline],
+  ['justifyLeft', 'По левому краю', AlignLeft],
+  ['justifyCenter', 'По центру', AlignCenter],
+  ['justifyRight', 'По правому краю', AlignRight],
+  ['justifyFull', 'По ширине', AlignJustify],
+  ['insertUnorderedList', 'Маркированный список', List],
+  ['insertOrderedList', 'Нумерованный список', ListOrdered],
+  ['undo', 'Отменить', Undo2],
+  ['redo', 'Повторить', Redo2],
+] as const
+export function RichEditor({
+  body,
+  rich,
+  change,
+}: {
+  body: string
+  rich?: string
+  change: (rich: string, body: string) => void
+}) {
+  const editor = useRef<HTMLDivElement>(null)
+  const last = useRef<string | undefined>(undefined)
+  const content = rich === undefined ? textToRich(body) : sanitizeRich(rich)
+  useEffect(() => {
+    if (editor.current && last.current !== content) {
+      editor.current.innerHTML = content
+      last.current = content
+    }
+  }, [content])
+  const persist = () => {
+    if (!editor.current) return
+    const safe = sanitizeRich(editor.current.innerHTML)
+    last.current = safe
+    change(safe, plainBlocks(readBlocks('', safe)))
+  }
+  const command = (name: string, value?: string) => {
+    editor.current?.focus()
+    document.execCommand(name, false, value)
+    persist()
+  }
+  return (
+    <>
+      <div className="rich-toolbar" role="toolbar" aria-label="Форматирование">
+        {actions.map(([name, label, Icon]) => (
+          <button
+            className="icon-button"
+            type="button"
+            key={name}
+            title={label}
+            aria-label={label}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => command(name)}
+          >
+            <Icon size={17} />
+          </button>
+        ))}
+        <button
+          type="button"
+          className="icon-button"
+          title="Вставить таблицу"
+          aria-label="Вставить таблицу"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() =>
+            command(
+              'insertHTML',
+              '<table><tbody><tr><td>Заголовок</td><td>Заголовок</td></tr><tr><td>Значение</td><td>Значение</td></tr></tbody></table><p><br></p>',
+            )
+          }
+        >
+          <Table2 size={17} />
+        </button>
+        <button
+          type="button"
+          className="secondary small"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => command('insertHorizontalRule')}
+        >
+          Разрыв страницы
+        </button>
+      </div>
+      <div
+        ref={editor}
+        className="rich-editor"
+        contentEditable
+        role="textbox"
+        aria-label="Текст документа"
+        aria-multiline="true"
+        onInput={persist}
+        onPaste={(event) => {
+          event.preventDefault()
+          command('insertText', event.clipboardData.getData('text/plain'))
+        }}
+        onDrop={(event) => event.preventDefault()}
+      />
+    </>
+  )
+}
