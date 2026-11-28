@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false,
       includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'document.ttf'],
       manifest: {
         name: 'Документум',
@@ -15,6 +16,8 @@ export default defineConfig({
         background_color: '#f6f7fb',
         display: 'standalone',
         start_url: './',
+        scope: './',
+        id: './',
         icons: [192, 512].map((size) => ({
           src: `icon-${size}.png`,
           sizes: `${size}x${size}`,
@@ -23,6 +26,8 @@ export default defineConfig({
         })),
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,svg,ttf,txt}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },

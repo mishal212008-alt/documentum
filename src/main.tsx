@@ -75,6 +75,7 @@ import { Paper } from './paper'
 import { SecurityGate, VaultSettings } from './security'
 import { decryptBackup, encryptedBackup } from './vault'
 import './style.css'
+import './pwa'
 
 const categoryIcons = [Building2, Scale, BriefcaseBusiness, GraduationCap, UserRound]
 const sections = [

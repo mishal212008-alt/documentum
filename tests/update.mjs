@@ -113,11 +113,10 @@ try {
   )
   released = true
   await page.evaluate(async () => {
-    const registration = await navigator.serviceWorker.ready
     const changed = new Promise((resolve) =>
       navigator.serviceWorker.addEventListener('controllerchange', () => resolve(true), { once: true }),
     )
-    await registration.update()
+    window.dispatchEvent(new Event('online'))
     await changed
   })
   await page.reload()
