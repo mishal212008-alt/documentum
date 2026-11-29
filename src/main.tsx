@@ -76,6 +76,7 @@ import { SecurityGate, VaultSettings } from './security'
 import { decryptBackup, encryptedBackup } from './vault'
 import { structuralTemplates, structureFields } from './structure'
 import { DocumentTitle, MemoExamples, StructureControls } from './structure-controls'
+import { guideFor } from './document-guides'
 import { documentContent } from './document-content'
 import './style.css'
 import { UpdateNotice, UpdateSettings } from './pwa-controls'
@@ -377,6 +378,7 @@ function Editor({
   const { body, rich } = documentContent(record, template)
   const formattedRecord = { ...record, rich }
   const structure = record.structure ?? template.structure
+  const guide = guideFor(template.id, record.title)
   const enabledFields = structure
     ? structure.filter((item) => item.enabled).flatMap((item) => item.fields)
     : template.fields
@@ -528,6 +530,11 @@ function Editor({
               )}
               {structure && (
                 <>
+                  {guide && (
+                    <button className="secondary small" onClick={() => openDetails('guide')}>
+                      Памятка и примеры
+                    </button>
+                  )}
                   <StructureControls items={structure} change={(structure) => set({ structure })} />
                   {title === 'Служебная записка' &&
                     structure.some((item) => item.id === 'body' && item.enabled) && (
@@ -795,6 +802,45 @@ function Editor({
           )}
         </aside>
       </div>
+      {details === 'guide' && guide && (
+        <Sheet title="Памятка и примеры" onClose={() => setDetails('')}>
+          <p>{guide.lead}</p>
+          <ul>
+            {guide.checks.map((check) => (
+              <li key={check}>{check}</li>
+            ))}
+          </ul>
+          <div className="sheet-list">
+            {guide.examples.map((example) => (
+              <button
+                key={example.name}
+                onClick={() => {
+                  if (record.edited) {
+                    notice('Сформируйте текст заново в разделе «Заполнение», чтобы использовать пример.')
+                    setDetails('')
+                    return
+                  }
+                  if (
+                    Object.keys(example.values).some((key) => valueOf(record.values, key)) &&
+                    !confirm('Заменить заполненные реквизиты и текст полями примера?')
+                  )
+                    return
+                  const values = { ...record.values, ...example.values }
+                  const next = structure?.map((block) =>
+                    block.fields.some((field) => Object.hasOwn(example.values, field.id))
+                      ? { ...block, enabled: true }
+                      : block,
+                  )
+                  set({ values, structure: next })
+                  setDetails('')
+                }}
+              >
+                <FileText size={18} /> {example.name}
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
       {actions && (
         <Sheet title="Действия с документом" onClose={() => setActions(false)}>
           <div className="sheet-list">

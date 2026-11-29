@@ -124,7 +124,19 @@ export const structuralTemplates = [
     'Протокол заседания',
     'Студенческие',
     'Участники, повестка, выступления и решения',
-    ['organization', 'title', 'date', 'place', 'officers', 'agenda', 'speeches', 'decisions', 'signature'],
+    [
+      'organization',
+      'title',
+      'date',
+      'place',
+      'officers',
+      'agenda',
+      'heard',
+      'speeches',
+      'decisions',
+      'votes',
+      'signature',
+    ],
     [
       block(
         'officers',
@@ -137,8 +149,11 @@ export const structuralTemplates = [
         { caption: true },
       ),
       heading('agenda', 'Повестка дня', 'repeat'),
+      heading('heard', 'СЛУШАЛИ', 'repeat'),
       heading('speeches', 'Выступления', 'repeat'),
       heading('decisions', 'Решения', 'repeat'),
+      heading('votes', 'Итоги голосования'),
+      block('signature', 'Подписи', [], { kind: 'signature' }),
     ],
   ),
   structural(
@@ -240,14 +255,18 @@ export const structuralTemplates = [
       'organization',
       'recipient',
       'date',
+      'reference',
       'subject',
       'greeting',
       'body',
       'attachments',
       'signature',
+      'executor',
     ],
     [
+      block('reference', 'Ссылка на входящее письмо', [field('reference', 'Ссылка на входящее письмо')]),
       block('subject', 'Тема письма', [field('subject', 'Тема письма')], { kind: 'header' }),
+      block('executor', 'Исполнитель и контакты', [field('executor', 'Исполнитель и контакты')]),
       block('greeting', 'Обращение', [field('greeting', 'Обращение')], { kind: 'body' }),
     ],
   ),
@@ -308,6 +327,17 @@ export function renderStructure(structure: DocumentBlock[], title: string, value
       continue
     }
     if (item.kind === 'signature') {
+      if (!item.fields.length) {
+        out.push(
+          paragraph(
+            [
+              `Председатель    ____________   ${valueOf(values, 'chair')}`,
+              `Секретарь       ____________   ${valueOf(values, 'secretary')}`,
+            ].join('\n'),
+          ),
+        )
+        continue
+      }
       const signers = valueOf(values, 'signers')
       const role = valueOf(values, 'signRole')
       const name = valueOf(values, 'signName')
@@ -344,7 +374,12 @@ export function renderStructure(structure: DocumentBlock[], title: string, value
         )
       : ''
     for (const { field, value } of entries) {
-      if (field.type === 'repeat')
+      if (
+        ['heard', 'speeches', 'decisions'].includes(field.id) &&
+        value.split('\n').every((line) => /^\d+\./.test(line))
+      )
+        html += paragraph(value, style)
+      else if (field.type === 'repeat')
         html +=
           '<ol>' +
           value

@@ -214,6 +214,31 @@ try {
     await page.locator('.paper').getByText(heading, { exact: true }).waitFor()
     await page.locator('.paper').getByText(content, { exact: false }).last().waitFor()
   }
+  await nav('Шаблоны')
+  await main
+    .locator('.template-card')
+    .filter({ hasText: 'Официальное письмо' })
+    .getByRole('button', { name: 'Использовать' })
+    .click()
+  await button('Памятка и примеры').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Ответ на входящее письмо' }).click()
+  assert.match(await page.getByLabel('Ссылка на входящее письмо', { exact: true }).inputValue(), /На №/)
+  assert.match(await page.getByLabel('Исполнитель и контакты', { exact: true }).inputValue(), /телефон/)
+  await nav('Шаблоны')
+  await main
+    .locator('.template-card')
+    .filter({ hasText: 'Протокол заседания' })
+    .getByRole('button', { name: 'Использовать' })
+    .click()
+  await button('Памятка и примеры').click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Заседание рабочей группы' }).click()
+  await button('Предпросмотр').click()
+  await page.locator('.paper').getByText('СЛУШАЛИ', { exact: true }).waitFor()
+  await page.locator('.paper').getByText('Итоги голосования', { exact: true }).waitFor()
+  await page
+    .locator('.paper')
+    .getByText(/Секретарь.*____________/)
+    .waitFor()
   assert.deepEqual(errors, [])
   console.log(
     'DOCX-шаблон, редактор, PDF-таблица, колонтитулы, ICS, ZIP, справочники, расчёт, шифрование и блокировка — OK',
