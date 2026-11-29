@@ -1,4 +1,5 @@
-import { generate, type Field, type Template, type Values } from './catalog'
+import { type Field, type Template, type Values } from './catalog'
+import { documentContent } from './document-content'
 import { download, exportBlob, filename } from './export'
 import { type DocumentRecord } from './store'
 
@@ -58,10 +59,10 @@ export async function downloadBundle(items: DocumentRecord[], templateFor: (id: 
   const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
   for (const [index, item] of items.entries()) {
-    const body = item.edited ? item.body : generate(templateFor(item.templateId), item.values, item.title)
+    const { body, rich } = documentContent(item, templateFor(item.templateId))
     zip.file(
       `${index + 1}. ${filename(item.title)}.docx`,
-      await (await exportBlob(item, body, 'docx')).arrayBuffer(),
+      await (await exportBlob({ ...item, rich }, body, 'docx')).arrayBuffer(),
     )
   }
   download(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'Комплект документов.zip')

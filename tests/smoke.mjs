@@ -20,7 +20,10 @@ try {
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
-  page.on('dialog', (dialog) => void dialog.accept())
+  page.on(
+    'dialog',
+    (dialog) => void dialog.accept(dialog.type() === 'prompt' ? 'Мой шаблон записки' : undefined),
+  )
   await page.goto(process.env.APP_URL || 'http://localhost:4173')
   await page.getByRole('heading', { name: 'Ваши документы' }).waitFor()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
@@ -40,14 +43,28 @@ try {
   await nav.getByRole('button', { name: 'Создать', exact: true }).click()
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: /Досудебная претензия/ })
+    .getByRole('button', { name: /Универсальный документ/ })
     .click()
-  assert.equal(await page.getByLabel('Отправитель').inputValue(), 'Специалист Мария Петрова')
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await page.getByRole('status').filter({ hasText: 'Заполните:' }).waitFor()
-  await page.getByLabel('Адресат').fill('ООО «Ромашка»')
-  await page.getByLabel('Фактические обстоятельства').fill('Товар был получен с повреждением.')
+  assert.equal(await page.getByLabel('От кого').inputValue(), 'Специалист Мария Петрова')
+  await page.getByLabel('Название документа', { exact: true }).selectOption('Заявление')
+  await page.getByRole('heading', { name: 'Заявление', exact: true }).waitFor()
+  await page.getByLabel('Название документа', { exact: true }).selectOption('')
+  await page.getByLabel('Своё название').fill('Мой документ')
+  await page.getByRole('heading', { name: 'Мой документ', exact: true }).waitFor()
+  await page.getByLabel('Название документа', { exact: true }).selectOption('Служебная записка')
+  await page.getByLabel('Примеры служебных записок', { exact: true }).selectOption('0')
+  await page.getByRole('button', { name: 'Вставить пример' }).click()
+  assert.match(await page.getByLabel('Содержание документа').inputValue(), /Прошу освободить от занятий/)
+  await page.getByLabel('Кому', { exact: true }).fill('ООО «Ромашка»')
+  await page.getByLabel('Содержание документа').fill('Товар был получен с повреждением.')
+  await page.getByRole('button', { name: 'Структура документа' }).click()
+  await page.getByRole('checkbox', { name: 'Требования', exact: true }).check()
   await page.getByLabel('Требования 1').fill('Прошу вернуть уплаченную сумму.')
+  await page.getByRole('checkbox', { name: 'Подпись', exact: true }).uncheck()
+  await page.getByRole('button', { name: 'Добавить текстовый блок' }).click()
+  await page.getByLabel('Название блока', { exact: true }).fill('Дополнение')
+  await page.getByRole('textbox', { name: 'Дополнение', exact: true }).fill('Дополнительные сведения')
+  await page.getByRole('button', { name: 'Выше: Основной текст', exact: true }).click()
   await page.getByRole('button', { name: 'Предпросмотр', exact: true }).click()
   await page.getByText('Товар был получен с повреждением.', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
@@ -57,6 +74,26 @@ try {
     .file('word/document.xml')
     .async('string')
   assert.match(xml, /Товар был получен с повреждением/)
+  assert.match(xml, /w:left="1701"/)
+  assert.match(xml, /w:right="850"/)
+  assert.match(xml, /Дополнительные сведения/)
+  assert.doesNotMatch(xml, /____________/)
+  assert.ok(xml.indexOf('Товар был получен') < xml.indexOf('СЛУЖЕБНАЯ ЗАПИСКА'))
+  await page.getByRole('button', { name: 'Другие действия' }).click()
+  await page.getByRole('button', { name: 'Сохранить как шаблон' }).click()
+  await page.getByText('Собственный шаблон сохранён').waitFor()
+  await nav.getByRole('button', { name: 'Шаблоны', exact: true }).click()
+  assert.equal(await page.locator('.template-card').count(), 8)
+  await page
+    .locator('.template-card')
+    .filter({ hasText: 'Мой шаблон записки' })
+    .getByRole('button', { name: 'Использовать' })
+    .click()
+  assert.equal(
+    await page.getByLabel('Содержание документа').inputValue(),
+    'Товар был получен с повреждением.',
+  )
+
   await capture('Скачать PDF', join(temp, 'test.pdf'))
   assert.match(
     execFileSync('pdftotext', [join(temp, 'test.pdf'), '-'], { encoding: 'utf8' }),
@@ -69,7 +106,10 @@ try {
   await context.setOffline(true)
   await page.reload()
   await nav.getByRole('button', { name: 'Архив', exact: true }).click()
-  await page.getByRole('button', { name: /Досудебная претензия.*Юридические/ }).click()
+  await page
+    .getByRole('button', { name: /Служебная записка.*Административные/ })
+    .first()
+    .click()
   await page.getByRole('button', { name: 'Предпросмотр', exact: true }).click()
   await page.getByText('Товар был получен с повреждением.', { exact: true }).waitFor()
   await capture('Скачать PDF', join(temp, 'offline.pdf'))
@@ -93,10 +133,10 @@ try {
   await nav.getByRole('button', { name: 'Создать', exact: true }).click()
   await page
     .getByRole('dialog')
-    .getByRole('button', { name: /Документ произвольной формы/ })
+    .getByRole('button', { name: /Универсальный документ/ })
     .click()
   await page
-    .getByLabel('Текст документа')
+    .getByLabel('Содержание документа')
     .fill(Array.from({ length: 155 }, (_, index) => `Строка ${index + 1}`).join('\n'))
   await page.getByRole('button', { name: 'Предпросмотр', exact: true }).click()
   await page.waitForFunction(() => document.querySelectorAll('.editor-panel .paper').length > 2)

@@ -18,7 +18,15 @@ import {
 export type Run = { text: string; bold?: boolean; italic?: boolean; underline?: boolean }
 export type Alignment = 'left' | 'center' | 'right' | 'justify'
 export type Block =
-  | { type: 'paragraph'; runs: Run[]; align: Alignment; list?: 'bullet' | 'number'; index?: number }
+  | {
+      type: 'paragraph'
+      runs: Run[]
+      align: Alignment
+      left?: number
+      indent?: number
+      list?: 'bullet' | 'number'
+      index?: number
+    }
   | { type: 'table'; rows: string[][] }
   | { type: 'break' }
 export const escape = (value: string) =>
@@ -28,6 +36,8 @@ export const textToRich = (value: string) =>
     .split('\n')
     .map((line) => (line === '\f' ? '<hr>' : `<p>${escape(line) || '<br>'}</p>`))
     .join('')
+const millimeters = (value: string, limit: number) =>
+  /^\d+(?:\.\d+)?mm$/.test(value) && parseFloat(value) <= limit ? parseFloat(value) : undefined
 export function sanitizeRich(html: string) {
   const clean = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: [
@@ -61,12 +71,16 @@ export function sanitizeRich(html: string) {
   root.querySelectorAll<HTMLElement>('[style],[align]').forEach((element) => {
     const style = element.style
     const align = style.textAlign || element.getAttribute('align') || ''
+    const left = millimeters(style.marginLeft, 80)
+    const indent = millimeters(style.textIndent, 15)
     const bold = style.fontWeight === 'bold' || Number(style.fontWeight) >= 600
     const italic = style.fontStyle === 'italic'
     const underline = style.textDecorationLine.includes('underline')
     element.removeAttribute('style')
     element.removeAttribute('align')
     if (['left', 'center', 'right', 'justify'].includes(align)) element.style.textAlign = align
+    if (left !== undefined) element.style.marginLeft = `${left}mm`
+    if (indent !== undefined) element.style.textIndent = `${indent}mm`
     if (bold) element.style.fontWeight = 'bold'
     if (italic) element.style.fontStyle = 'italic'
     if (underline) element.style.textDecoration = 'underline'
@@ -96,8 +110,15 @@ export function readBlocks(body: string, rich?: string): Block[] {
   }
   const paragraph = (node: Node, list?: 'bullet' | 'number', index?: number): Block => ({
     type: 'paragraph',
-    runs: readRuns(node),
+    runs:
+      node instanceof HTMLElement &&
+      node.childNodes.length === 1 &&
+      node.firstChild instanceof HTMLBRElement
+        ? []
+        : readRuns(node),
     align: ((node instanceof HTMLElement && node.style.textAlign) || 'left') as Alignment,
+    left: node instanceof HTMLElement ? millimeters(node.style.marginLeft, 80) : undefined,
+    indent: node instanceof HTMLElement ? millimeters(node.style.textIndent, 15) : undefined,
     list,
     index,
   })

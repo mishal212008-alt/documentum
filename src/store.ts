@@ -1,3 +1,4 @@
+import type { DocumentBlock } from './structure'
 import Dexie, { type EntityTable } from 'dexie'
 import { vaultMiddleware, type VaultConfig } from './vault'
 import { categories, type Category, type Template, type Values } from './catalog'
@@ -19,6 +20,7 @@ export type Layout = {
   margin: number
   indent: number
   numbered: boolean
+  margins?: { top: number; right: number; bottom: number; left: number }
   header?: string
   footer?: string
   logo?: string
@@ -39,6 +41,7 @@ export type DocumentRecord = {
   values: Values
   body: string
   rich?: string
+  structure?: DocumentBlock[]
   edited: boolean
   created: number
   updated: number
@@ -122,6 +125,8 @@ db.version(1).stores({
 db.version(2).stores({ documents: 'id', vault: 'id' })
 db.use(vaultMiddleware(protectedTables))
 
+export const pageMargins = (layout: Layout) =>
+  layout.margins ?? { top: layout.margin, right: layout.margin, bottom: layout.margin, left: layout.margin }
 export const today = () => {
   const now = new Date()
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
@@ -147,18 +152,29 @@ export function newDocument(template: Template, profile?: Profile): DocumentReco
       if (template.fields.some((item) => item.id === field)) values[field] = value
     }
   }
+  const formatted: Layout = template.structure
+    ? {
+        ...defaultLayout,
+        size: 14,
+        line: 1.5,
+        indent: 12.5,
+        margins: { top: 20, right: 15, bottom: 20, left: 30 },
+      }
+    : defaultLayout
   return {
     id: crypto.randomUUID(),
     templateId: template.id,
-    title: template.name,
+    title: template.title ?? template.name,
     category: template.category,
-    values,
-    body: '',
-    edited: false,
+    values: { ...values, ...template.initialValues },
+    body: template.initialRich !== undefined ? (template.pattern ?? '') : '',
+    rich: template.initialRich,
+    structure: template.structure,
+    edited: template.initialRich !== undefined,
     created: now,
     updated: now,
     status: 'Черновик',
-    layout: { ...defaultLayout },
+    layout: { ...formatted, ...template.layout },
   }
 }
 export async function assignNumber(document: DocumentRecord) {
@@ -213,11 +229,55 @@ const validLayout = (layout: unknown) =>
   inRange(layout.line, 1, 2.5) &&
   inRange(layout.margin, 10, 35) &&
   inRange(layout.indent, 0, 15) &&
+  (layout.margins === undefined ||
+    (isRecord(layout.margins) &&
+      ['top', 'right', 'bottom', 'left'].every((key) =>
+        inRange((layout.margins as Record<string, unknown>)[key], 10, 35),
+      ))) &&
   typeof layout.numbered === 'boolean' &&
   optionalString(layout.header) &&
   optionalString(layout.footer) &&
   (layout.logo === undefined || validLogo(layout.logo))
+const validValues = (value: unknown) =>
+  isRecord(value) && Object.values(value).every((item) => typeof item === 'string' || validStrings(item))
+const validField = (value: unknown) =>
+  isRecord(value) &&
+  strings(value, ['id', 'label']) &&
+  ['text', 'long', 'date', 'repeat', undefined].some((type) => type === value.type) &&
+  optionalBoolean(value.required) &&
+  optionalBoolean(value.advanced)
+const validStructure = (value: unknown) =>
+  value === undefined ||
+  (Array.isArray(value) &&
+    value.length <= 150 &&
+    value.every(
+      (item) =>
+        isRecord(item) &&
+        strings(item, ['id', 'label']) &&
+        typeof item.enabled === 'boolean' &&
+        optionalBoolean(item.caption) &&
+        ['header', 'recipient', 'title', 'date', 'body', 'signature', 'approval', undefined].some(
+          (kind) => kind === item.kind,
+        ) &&
+        Array.isArray(item.fields) &&
+        item.fields.every(validField),
+    ))
 const validCategory = (value: unknown) => categories.some((category) => category === value)
+export const validCustomTemplate = (value: unknown): value is Template =>
+  isRecord(value) &&
+  strings(value, ['name', 'category', 'description', 'pattern']) &&
+  validCategory(value.category) &&
+  optionalString(value.icon) &&
+  optionalBoolean(value.project) &&
+  optionalString(value.sourceDocx) &&
+  optionalString(value.title) &&
+  optionalString(value.initialRich) &&
+  optionalString(value.legacyTemplateId) &&
+  validStructure(value.structure) &&
+  (value.initialValues === undefined || validValues(value.initialValues)) &&
+  (value.layout === undefined || validLayout(value.layout)) &&
+  Array.isArray(value.fields) &&
+  value.fields.every(validField)
 const validates: Record<(typeof tables)[number], (row: Record<string, unknown>) => boolean> = {
   documents: (row) =>
     strings(row, ['title', 'templateId', 'category', 'body', 'status']) &&
@@ -226,12 +286,8 @@ const validates: Record<(typeof tables)[number], (row: Record<string, unknown>) 
     inRange(row.updated, 0, 8.64e15) &&
     inRange(row.created, 0, 8.64e15) &&
     typeof row.edited === 'boolean' &&
-    isRecord(row.values) &&
-    Object.values(row.values).every(
-      (value) =>
-        typeof value === 'string' ||
-        (Array.isArray(value) && value.every((item) => typeof item === 'string')),
-    ) &&
+    validValues(row.values) &&
+    validStructure(row.structure) &&
     validLayout(row.layout) &&
     optionalString(row.rich) &&
     optionalBoolean(row.favorite) &&
@@ -261,21 +317,7 @@ const validates: Record<(typeof tables)[number], (row: Record<string, unknown>) 
     optionalString(row.profileId) &&
     (row.order === undefined || validStrings(row.order)) &&
     (row.folders === undefined || validStrings(row.folders)),
-  custom: (row) =>
-    strings(row, ['name', 'category', 'description', 'pattern']) &&
-    validCategory(row.category) &&
-    optionalString(row.icon) &&
-    optionalBoolean(row.project) &&
-    optionalString(row.sourceDocx) &&
-    Array.isArray(row.fields) &&
-    row.fields.every(
-      (item) =>
-        isRecord(item) &&
-        strings(item, ['id', 'label']) &&
-        ['text', 'long', 'date', 'repeat', undefined].includes(item.type as string | undefined) &&
-        optionalBoolean(item.required) &&
-        optionalBoolean(item.advanced),
-    ),
+  custom: (row) => validCustomTemplate(row),
   contacts: (row) => strings(row, ['name', 'type', 'organization', 'address', 'details']),
   laws: (row) => strings(row, ['title', 'category', 'text', 'source', 'checked', 'note']),
   counters: (row) => typeof row.count === 'number' && Number.isSafeInteger(row.count) && row.count >= 0,

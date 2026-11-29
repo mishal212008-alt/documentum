@@ -1,3 +1,6 @@
+import type { DocumentBlock } from './structure'
+import type { Layout } from './store'
+
 export const categories = ['Административные', 'Юридические', 'Деловые', 'Студенческие', 'Личные'] as const
 export type Category = (typeof categories)[number]
 export type Values = Record<string, string | string[]>
@@ -28,6 +31,12 @@ export type Template = {
   project?: boolean
   pattern?: string
   sourceDocx?: string
+  title?: string
+  structure?: DocumentBlock[]
+  initialValues?: Values
+  initialRich?: string
+  legacyTemplateId?: string
+  layout?: Layout
 }
 const field = (
   id: string,
@@ -590,7 +599,11 @@ export const templates: Template[] = entries.flatMap((group, index) =>
 
 export const valueOf = (values: Values, id: string) => {
   const value = values[id]
-  return Array.isArray(value) ? value.filter((item) => item.trim()).join('\n') : value?.trim() || ''
+  return Array.isArray(value)
+    ? value.filter((item) => item.trim()).join('\n')
+    : typeof value === 'string'
+      ? value.trim()
+      : ''
 }
 export const dateLabel = (date: string) => (date ? date.split('-').reverse().join('.') : '')
 export function generate(template: Template, values: Values, title: string) {

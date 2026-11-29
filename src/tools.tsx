@@ -10,7 +10,7 @@ import {
 } from './catalog'
 import { inspectWord } from './docx-template'
 import { download, filename } from './export'
-import { db, today, type Contact, type DocumentRecord, type Law } from './store'
+import { db, today, validCustomTemplate, type Contact, type DocumentRecord, type Law } from './store'
 import { deadlines, exportCalendar } from './workflow'
 
 type Notice = (message: string) => void
@@ -48,26 +48,6 @@ const emptyTemplate = (): Template => ({
   fields: [],
   pattern: '',
 })
-const validTemplate = (value: unknown): value is Template => {
-  if (!value || typeof value !== 'object') return false
-  const item = value as Template
-  return (
-    typeof item.name === 'string' &&
-    !!item.name.trim() &&
-    typeof item.description === 'string' &&
-    categories.includes(item.category) &&
-    typeof item.pattern === 'string' &&
-    !item.sourceDocx &&
-    Array.isArray(item.fields) &&
-    item.fields.every(
-      (field) =>
-        field &&
-        typeof field.id === 'string' &&
-        typeof field.label === 'string' &&
-        ['text', 'long', 'date', 'repeat', undefined].includes(field.type),
-    )
-  )
-}
 async function retainTemplate(item: Template) {
   const records = (await db.documents.toArray()).filter((record) => record.templateId === item.id)
   if (!records.length) return
@@ -106,13 +86,14 @@ export function TemplateTools({
       })
     } else {
       const data: unknown = JSON.parse(await file.text())
-      if (!validTemplate(data)) throw new Error('Файл шаблона повреждён или имеет неизвестный формат')
+      if (!validCustomTemplate(data) || data.sourceDocx)
+        throw new Error('Файл шаблона повреждён или имеет неизвестный формат')
       setEditing({ ...data, id: crypto.randomUUID(), archived: false })
     }
   }
   const save = async (event: FormEvent) => {
     event.preventDefault()
-    if (!editing?.name.trim() || !editing.pattern?.trim()) {
+    if (!editing?.name.trim() || (!editing.structure && !editing.pattern?.trim())) {
       notice('Заполните название и текст шаблона')
       return
     }
@@ -243,85 +224,104 @@ export function TemplateTools({
               текста отключает экспорт на основе исходного Word.
             </p>
           )}
-          <label className="field">
-            <span>Текст шаблона</span>
-            <textarea
-              rows={8}
-              value={editing.pattern}
-              onChange={(event) => alter({ pattern: event.target.value, sourceDocx: undefined })}
-            />
-          </label>
-          <p className="muted tool-hint">
-            {
-              '{{ФИО}} вставляет значение. {{#ФИО}}…{{/ФИО}} показывает блок при заполнении. Для списка используйте {{.}} внутри блока.'
-            }
-          </p>
-          {editing.fields.map((field, index) => {
-            const change = (patch: Partial<Field>) =>
-              alter({
-                fields: editing.fields.map((item, position) =>
-                  position === index ? { ...item, ...patch } : item,
-                ),
-              })
-            return (
-              <div className="panel template-field" key={index}>
-                <label className="field">
-                  <span>Переменная</span>
-                  <input
-                    required
-                    value={field.id}
-                    onChange={(event) => change({ id: event.target.value })}
-                  />
-                </label>
-                <label className="field">
-                  <span>Подпись поля</span>
-                  <input
-                    required
-                    value={field.label}
-                    onChange={(event) => change({ label: event.target.value })}
-                  />
-                </label>
-                <label className="field">
-                  <span>Тип</span>
-                  <select
-                    value={field.type || 'text'}
-                    onChange={(event) => change({ type: event.target.value as Field['type'] })}
-                  >
-                    <option value="text">Строка</option>
-                    <option value="long">Длинный текст</option>
-                    <option value="date">Дата</option>
-                    <option value="repeat">Список</option>
-                  </select>
-                </label>
-                <label className="check-row">
-                  <input
-                    type="checkbox"
-                    checked={!!field.required}
-                    onChange={(event) => change({ required: event.target.checked })}
-                  />{' '}
-                  Обязательное
-                </label>
-                <button
-                  type="button"
-                  className="icon-button danger"
-                  aria-label="Удалить поле"
-                  onClick={() =>
-                    alter({ fields: editing.fields.filter((_, position) => position !== index) })
+          {editing.structure && (
+            <p className="inline-note">
+              Чтобы изменить блоки, создайте документ по этому шаблону, настройте его структуру и сохраните
+              как шаблон.
+            </p>
+          )}
+          {!editing.structure && (
+            <>
+              <label className="field">
+                <span>Текст шаблона</span>
+                <textarea
+                  rows={8}
+                  value={editing.pattern}
+                  onChange={(event) =>
+                    alter({
+                      pattern: event.target.value,
+                      sourceDocx: undefined,
+                      initialRich: undefined,
+                      legacyTemplateId: undefined,
+                    })
                   }
-                >
-                  <Trash2 size={17} />
-                </button>
-              </div>
-            )
-          })}
+                />
+              </label>
+              <p className="muted tool-hint">
+                {
+                  '{{ФИО}} вставляет значение. {{#ФИО}}…{{/ФИО}} показывает блок при заполнении. Для списка используйте {{.}} внутри блока.'
+                }
+              </p>
+              {editing.fields.map((field, index) => {
+                const change = (patch: Partial<Field>) =>
+                  alter({
+                    fields: editing.fields.map((item, position) =>
+                      position === index ? { ...item, ...patch } : item,
+                    ),
+                  })
+                return (
+                  <div className="panel template-field" key={index}>
+                    <label className="field">
+                      <span>Переменная</span>
+                      <input
+                        required
+                        value={field.id}
+                        onChange={(event) => change({ id: event.target.value })}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Подпись поля</span>
+                      <input
+                        required
+                        value={field.label}
+                        onChange={(event) => change({ label: event.target.value })}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Тип</span>
+                      <select
+                        value={field.type || 'text'}
+                        onChange={(event) => change({ type: event.target.value as Field['type'] })}
+                      >
+                        <option value="text">Строка</option>
+                        <option value="long">Длинный текст</option>
+                        <option value="date">Дата</option>
+                        <option value="repeat">Список</option>
+                      </select>
+                    </label>
+                    <label className="check-row">
+                      <input
+                        type="checkbox"
+                        checked={!!field.required}
+                        onChange={(event) => change({ required: event.target.checked })}
+                      />{' '}
+                      Обязательное
+                    </label>
+                    <button
+                      type="button"
+                      className="icon-button danger"
+                      aria-label="Удалить поле"
+                      onClick={() =>
+                        alter({ fields: editing.fields.filter((_, position) => position !== index) })
+                      }
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </div>
+                )
+              })}
+            </>
+          )}
           <div className="button-row">
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => alter({ fields: [...editing.fields, { id: '', label: '' }] })}
-            >
-              <Plus size={17} /> Поле
-            </button>
+            {!editing.structure && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => alter({ fields: [...editing.fields, { id: '', label: '' }] })}
+              >
+                <Plus size={17} /> Поле
+              </button>
+            )}
             <button type="submit" className="primary">
               Сохранить шаблон
             </button>

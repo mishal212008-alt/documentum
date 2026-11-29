@@ -52,13 +52,11 @@ try {
       ],
     }),
   )
-  await main
-    .locator('input[type=file]')
-    .setInputFiles({
-      name: 'Проверка.docx',
-      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      buffer: source,
-    })
+  await main.locator('input[type=file]').setInputFiles({
+    name: 'Проверка.docx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: source,
+  })
   await button('Сохранить шаблон').click()
   await page.getByRole('status').filter({ hasText: 'Шаблон сохранён' }).waitFor()
   await nav('Шаблоны')
@@ -189,6 +187,33 @@ try {
   await button('Отключить шифрование').click()
   await page.getByRole('status').filter({ hasText: 'Шифрование отключено' }).waitFor()
   assert.ok((await raw()).some((item) => item.title === 'Проверка'))
+  const structuralCases = [
+    [
+      'Организационно-распорядительный документ',
+      'Распорядительная часть 1',
+      'Назначить ответственного',
+      'ПРИКАЗЫВАЮ:',
+    ],
+    ['Протокол заседания', 'Повестка дня 1', 'Обсудить график', 'Повестка дня'],
+    [
+      'Судебный процессуальный документ',
+      'Обстоятельства',
+      'Договор заключён в письменной форме',
+      'Обстоятельства',
+    ],
+  ]
+  for (const [template, field, content, heading] of structuralCases) {
+    await nav('Шаблоны')
+    await main
+      .locator('.template-card')
+      .filter({ hasText: template })
+      .getByRole('button', { name: 'Использовать' })
+      .click()
+    await page.getByLabel(field, { exact: true }).fill(content)
+    await button('Предпросмотр').click()
+    await page.locator('.paper').getByText(heading, { exact: true }).waitFor()
+    await page.locator('.paper').getByText(content, { exact: false }).last().waitFor()
+  }
   assert.deepEqual(errors, [])
   console.log(
     'DOCX-шаблон, редактор, PDF-таблица, колонтитулы, ICS, ZIP, справочники, расчёт, шифрование и блокировка — OK',

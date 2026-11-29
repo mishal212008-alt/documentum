@@ -41,7 +41,6 @@ import {
 import {
   categories,
   defaultFavoriteIds,
-  generate,
   templates,
   valueOf,
   type Field,
@@ -56,6 +55,7 @@ import {
   newDocument,
   restore,
   statuses,
+  pageMargins,
   type Contact,
   type DocumentRecord,
   type Law,
@@ -74,6 +74,9 @@ import { RichEditor, textToRich } from './rich'
 import { Paper } from './paper'
 import { SecurityGate, VaultSettings } from './security'
 import { decryptBackup, encryptedBackup } from './vault'
+import { structuralTemplates, structureFields } from './structure'
+import { DocumentTitle, MemoExamples, StructureControls } from './structure-controls'
+import { documentContent } from './document-content'
 import './style.css'
 import { UpdateNotice, UpdateSettings } from './pwa-controls'
 import { discardDocumentWrites, persistDocument } from './draft-writes'
@@ -86,7 +89,11 @@ const sections = [
   'Черновики',
   'Статистика',
 ]
-const baseSettings: Settings = { id: 'app', theme: 'system', favorites: defaultFavoriteIds }
+const baseSettings: Settings = {
+  id: 'app',
+  theme: 'system',
+  favorites: structuralTemplates.slice(0, 3).map((item) => item.id),
+}
 const initialProfile: Omit<Profile, 'id'> = {
   name: '',
   role: 'Физическое лицо',
@@ -106,7 +113,7 @@ const navItems = [
 ] as const
 type Page = (typeof navItems)[number]['id']
 type Mode = 'quick' | 'advanced' | 'free'
-const defaults = [...templates]
+const defaults = structuralTemplates
 
 function IconButton({
   label,
@@ -327,14 +334,18 @@ function Editor({
   apply,
   close,
   notice,
+  reloadTemplates,
 }: {
   record: DocumentRecord
   template: Template
   apply: (record: DocumentRecord) => Promise<void>
   close: () => void
+  reloadTemplates: () => Promise<void>
   notice: (value: string) => void
 }) {
-  const [tab, setTab] = useState<'form' | 'edit' | 'preview'>('form')
+  const [tab, setTab] = useState<'form' | 'edit' | 'preview'>(
+    template.initialRich !== undefined ? 'edit' : 'form',
+  )
   const [mode, setMode] = useState<Mode>(template.id === 'free' ? 'free' : 'quick')
   const [busy, setBusy] = useState(false)
   const [actions, setActions] = useState(false)
@@ -360,10 +371,15 @@ function Editor({
   const recordAppend = (part: string) =>
     set({
       body: [body, part].filter(Boolean).join('\n\n'),
-      rich: record.rich ? record.rich + textToRich('\n' + part) : undefined,
+      rich: rich ? rich + textToRich('\n' + part) : undefined,
       edited: true,
     })
-  const body = record.edited ? record.body : generate(template, record.values, record.title)
+  const { body, rich } = documentContent(record, template)
+  const formattedRecord = { ...record, rich }
+  const structure = record.structure ?? template.structure
+  const enabledFields = structure
+    ? structure.filter((item) => item.enabled).flatMap((item) => item.fields)
+    : template.fields
   const useSource = record.edited ? undefined : template.sourceDocx
   const presets: Record<string, Partial<Layout>> = {
     'Деловое письмо': { font: 'sans', size: 11, line: 1.45, margin: 22, indent: 0 },
@@ -395,10 +411,7 @@ function Editor({
     try {
       await apply({
         ...record,
-        history: [
-          ...(record.history || []),
-          { timestamp: Date.now(), body, title, rich: record.rich },
-        ].slice(-30),
+        history: [...(record.history || []), { timestamp: Date.now(), body, title, rich }].slice(-30),
         updated: Date.now(),
       })
       notice('Документ сохранён в архиве')
@@ -416,7 +429,7 @@ function Editor({
       download(
         type === 'docx' && useSource
           ? await fillWord(useSource, record.values, template.project)
-          : await exportBlob(record, body, type),
+          : await exportBlob(formattedRecord, body, type),
         `${filename(title)}.${type}`,
       )
       notice('Файл подготовлен')
@@ -429,9 +442,13 @@ function Editor({
   const share = async () => {
     setBusy(true)
     try {
-      const file = new window.File([await exportBlob(record, body, 'pdf')], `${filename(title)}.pdf`, {
-        type: 'application/pdf',
-      })
+      const file = new window.File(
+        [await exportBlob(formattedRecord, body, 'pdf')],
+        `${filename(title)}.pdf`,
+        {
+          type: 'application/pdf',
+        },
+      )
       if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title })
       else {
         download(file, file.name)
@@ -478,31 +495,54 @@ function Editor({
         <section className="panel editor-panel">
           {tab === 'form' && (
             <>
-              <div className="mode-row">
-                {(
-                  [
-                    ['quick', 'Быстрый'],
-                    ['advanced', 'Расширенный'],
-                    ['free', 'Свободный'],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    className={mode === value ? 'chip selected' : 'chip'}
-                    onClick={() => {
-                      setMode(value)
-                      if (value === 'free' && !record.edited)
-                        set({ edited: true, body: template.id === 'free' ? '' : body })
-                    }}
-                    key={value}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <label className="field">
-                <span>Название документа *</span>
-                <input value={title} onChange={(event) => set({ title: event.target.value })} />
-              </label>
+              {!structure && (
+                <div className="mode-row">
+                  {(
+                    [
+                      ['quick', 'Быстрый'],
+                      ['advanced', 'Расширенный'],
+                      ['free', 'Свободный'],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      className={mode === value ? 'chip selected' : 'chip'}
+                      onClick={() => {
+                        setMode(value)
+                        if (value === 'free' && !record.edited)
+                          set({ edited: true, body: template.id === 'free' ? '' : body })
+                      }}
+                      key={value}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {template.id === 'structured-universal' ? (
+                <DocumentTitle title={title} change={(title) => set({ title })} />
+              ) : (
+                <label className="field">
+                  <span>Название документа *</span>
+                  <input value={title} onChange={(event) => set({ title: event.target.value })} />
+                </label>
+              )}
+              {structure && (
+                <>
+                  <StructureControls items={structure} change={(structure) => set({ structure })} />
+                  {title === 'Служебная записка' &&
+                    structure.some((item) => item.id === 'body' && item.enabled) && (
+                      <MemoExamples
+                        apply={(text) => {
+                          if (
+                            !valueOf(record.values, 'details') ||
+                            confirm('Заменить основное содержание выбранным примером?')
+                          )
+                            recordValue('details', text)
+                        }}
+                      />
+                    )}
+                </>
+              )}
               {mode === 'free' ? (
                 <label className="field">
                   <span>Текст документа</span>
@@ -529,19 +569,19 @@ function Editor({
                     </div>
                   )}
                   <div className="button-row">
-                    {template.fields.some((field) =>
+                    {enabledFields.some((field) =>
                       ['to', 'from', 'event', 'people'].includes(field.id),
                     ) && (
                       <button className="secondary small" onClick={() => openDetails('contacts')}>
                         Из справочника
                       </button>
                     )}
-                    {template.fields.some((field) => field.id === 'law') && (
+                    {enabledFields.some((field) => field.id === 'law') && (
                       <button className="secondary small" onClick={() => openDetails('laws')}>
                         Вставить норму
                       </button>
                     )}
-                    {template.fields.some((field) => field.id === 'number') && (
+                    {enabledFields.some((field) => field.id === 'number') && (
                       <button
                         className="secondary small"
                         onClick={() =>
@@ -554,8 +594,8 @@ function Editor({
                       </button>
                     )}
                   </div>
-                  {template.fields
-                    .filter((field) => mode === 'advanced' || !field.advanced)
+                  {enabledFields
+                    .filter((field) => structure || mode === 'advanced' || !field.advanced)
                     .map((field) => (
                       <FieldInput
                         key={field.id}
@@ -583,7 +623,7 @@ function Editor({
                       value=""
                       onChange={(event) => {
                         const preset = presets[event.target.value]
-                        if (preset) set({ layout: { ...record.layout, ...preset } })
+                        if (preset) set({ layout: { ...record.layout, ...preset, margins: undefined } })
                       }}
                     >
                       <option value="">Выбрать стиль</option>
@@ -608,7 +648,6 @@ function Editor({
                     [
                       ['size', 'Размер, пт', 8, 24, 1],
                       ['line', 'Интервал', 1, 2.5, 0.05],
-                      ['margin', 'Поля, мм', 10, 35, 1],
                       ['indent', 'Отступ, мм', 0, 15, 1],
                     ] as const
                   ).map(([key, label, min, max, step]) => (
@@ -627,6 +666,36 @@ function Editor({
                       <output>{record.layout[key]}</output>
                     </label>
                   ))}
+                  {(['top', 'right', 'bottom', 'left'] as const).map((side) => {
+                    const labels = {
+                      top: 'Верхнее поле',
+                      right: 'Правое поле',
+                      bottom: 'Нижнее поле',
+                      left: 'Левое поле',
+                    }
+                    const margins = pageMargins(record.layout)
+                    return (
+                      <label className="field" key={side}>
+                        <span>{labels[side]}, мм</span>
+                        <input
+                          type="range"
+                          min={10}
+                          max={35}
+                          step={1}
+                          value={margins[side]}
+                          onChange={(event) =>
+                            set({
+                              layout: {
+                                ...record.layout,
+                                margins: { ...margins, [side]: +event.target.value },
+                              },
+                            })
+                          }
+                        />
+                        <output>{margins[side]}</output>
+                      </label>
+                    )
+                  })}
                   {(
                     [
                       ['header', 'Верхний колонтитул'],
@@ -684,12 +753,12 @@ function Editor({
               )}
               <RichEditor
                 body={body}
-                rich={record.rich}
+                rich={rich}
                 change={(rich, body) => set({ rich, body, edited: true })}
               />
             </>
           )}
-          {tab === 'preview' && <Paper record={record} body={body} />}
+          {tab === 'preview' && <Paper record={formattedRecord} body={body} />}
         </section>
         <aside className="editor-aside">
           <div className="panel export-panel">
@@ -721,7 +790,7 @@ function Editor({
           </div>
           {tab !== 'preview' && (
             <div className="mini-preview">
-              <Paper record={record} body={body} />
+              <Paper record={formattedRecord} body={body} />
             </div>
           )}
         </aside>
@@ -729,6 +798,41 @@ function Editor({
       {actions && (
         <Sheet title="Действия с документом" onClose={() => setActions(false)}>
           <div className="sheet-list">
+            <button
+              onClick={() => {
+                const name = prompt('Название собственного шаблона', title)?.trim()
+                if (!name) return
+                const saved: Template = {
+                  id: crypto.randomUUID(),
+                  name,
+                  title,
+                  category: record.category,
+                  description: 'Сохранён из документа',
+                  fields: structure ? structureFields(structure) : template.fields,
+                  layout: record.layout,
+                  pattern: record.edited ? body : (template.pattern ?? body),
+                  structure: record.edited ? undefined : structure,
+                  initialValues: record.values,
+                  initialRich: record.edited ? (rich ?? textToRich(body)) : undefined,
+                  sourceDocx: useSource,
+                  project: template.project,
+                  legacyTemplateId:
+                    !record.edited && !structure && template.pattern === undefined
+                      ? template.id
+                      : template.legacyTemplateId,
+                }
+                void db.custom
+                  .add(saved)
+                  .then(reloadTemplates)
+                  .then(() => {
+                    setActions(false)
+                    notice('Собственный шаблон сохранён')
+                  })
+                  .catch(() => notice('Не удалось сохранить шаблон'))
+              }}
+            >
+              <Bookmark size={18} /> Сохранить как шаблон
+            </button>
             <button onClick={() => void runExport('txt')} disabled={busy}>
               <FileText size={18} /> Скачать TXT
             </button>
@@ -764,7 +868,7 @@ function Editor({
             <button onClick={() => void share()} disabled={busy}>
               <Share2 size={18} /> Поделиться
             </button>
-            <button onClick={() => printDocument(record, body)}>
+            <button onClick={() => printDocument(formattedRecord, body)}>
               <Printer size={18} /> Распечатать
             </button>
             <button
@@ -995,7 +1099,8 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
   const templateFor = (id: string) =>
     custom.find((item) => item.id === id) ||
     allTemplates.find((item) => item.id === id) ||
-    defaults.find((item) => item.id === 'free')!
+    templates.find((item) => item.id === id) ||
+    templates.find((item) => item.id === 'free')!
   const profile = profiles.find((item) => item.id === settings.profileId)
   const record = documents.find((item) => item.id === active)
   const visible = documents.filter((item) => !item.deleted).sort((a, b) => b.updated - a.updated)
@@ -1009,7 +1114,26 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
     ])
     setDocuments(records)
     setProfiles(savedProfiles)
-    setSettings(savedSettings || baseSettings)
+    setSettings(
+      savedSettings
+        ? {
+            ...savedSettings,
+            favorites: [
+              ...new Set(
+                savedSettings.favorites.map((id) =>
+                  defaultFavoriteIds.includes(id)
+                    ? ({
+                        memo: 'structured-universal',
+                        claim: 'structured-court',
+                        'business-letter': 'structured-letter',
+                      }[id] ?? id)
+                    : id,
+                ),
+              ),
+            ],
+          }
+        : baseSettings,
+    )
     setCustom(savedTemplates)
     setReady(true)
   }
@@ -1071,8 +1195,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
     navigate('catalog')
     setQuery(value)
   }
-  const docBody = (item: DocumentRecord) =>
-    item.edited ? item.body : generate(templateFor(item.templateId), item.values, item.title)
+  const docBody = (item: DocumentRecord) => documentContent(item, templateFor(item.templateId)).body
   const filterText = (text: string) =>
     query
       .trim()
@@ -1329,6 +1452,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
               key={record.id}
               record={record}
               template={templateFor(record.templateId)}
+              reloadTemplates={() => db.custom.toArray().then(setCustom)}
               apply={apply}
               close={() => {
                 setActive('')
@@ -1770,8 +1894,8 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
       {sheet === 'create' && (
         <Sheet title="Создать документ" onClose={() => setSheet('')}>
           <div className="sheet-list">
-            {['memo', 'claim', 'business-letter', 'free'].map((id) => {
-              const item = templateFor(id)
+            {defaults.slice(0, 3).map((item) => {
+              const id = item.id
               return (
                 <button key={id} onClick={() => void create(item)}>
                   <CategoryIcon category={item.category} />

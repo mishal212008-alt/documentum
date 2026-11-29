@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { listPrefix, readBlocks, type Alignment, type Run } from './rich'
-import { validLogo, type DocumentRecord } from './store'
+import { pageMargins, validLogo, type DocumentRecord } from './store'
 
 type PreviewRow =
   | { type: 'line'; runs: Run[]; align: Alignment; indent: number; height: number; justify: boolean }
@@ -52,11 +52,11 @@ export function Paper({ record, body }: { record: DocumentRecord; body: string }
   const px = width / 210
   const fontSize = (layout.size * 25.4 * px) / 72
   const lineHeight = fontSize * layout.line
-  const margin = layout.margin * px
-  const contentWidth = width - 2 * margin
+  const margins = pageMargins(layout)
+  const contentWidth = width - (margins.left + margins.right) * px
   const headerHeight = layout.header ? 2 * lineHeight : 0
   const footerHeight = layout.numbered || layout.footer ? 2 * lineHeight : 0
-  const pageCapacity = 297 * px - 2 * margin - headerHeight - footerHeight
+  const pageCapacity = (297 - margins.top - margins.bottom) * px - headerHeight - footerHeight
 
   const pages = useMemo(() => {
     if (!width) return []
@@ -80,10 +80,11 @@ export function Paper({ record, body }: { record: DocumentRecord; body: string }
     for (const block of readBlocks(body || 'Текст появится после заполнения документа', record.rich)) {
       if (block.type === 'break') nextPage()
       if (block.type === 'paragraph') {
-        const indent = layout.indent * px
+        const left = (block.left ?? 0) * px
+        const indent = (block.indent ?? layout.indent) * px
         const lines = wrapRuns(
           [{ text: listPrefix(block) }, ...block.runs],
-          contentWidth - 1,
+          contentWidth - 1 - left,
           indent,
           measure,
         )
@@ -91,7 +92,7 @@ export function Paper({ record, body }: { record: DocumentRecord; body: string }
           add({
             type: 'line',
             align: block.align,
-            indent: index === 0 ? indent : 0,
+            indent: left + (index === 0 ? indent : 0),
             runs,
             height: lineHeight,
             justify: block.align === 'justify' && index < lines.length - 1,
@@ -140,7 +141,13 @@ export function Paper({ record, body }: { record: DocumentRecord; body: string }
         <div
           className="paper"
           key={index}
-          style={{ fontFamily: layout.font, fontSize, lineHeight, padding: margin, height: 297 * px }}
+          style={{
+            fontFamily: layout.font,
+            fontSize,
+            lineHeight,
+            padding: `${margins.top * px}px ${margins.right * px}px ${margins.bottom * px}px ${margins.left * px}px`,
+            height: 297 * px,
+          }}
         >
           {layout.header && (
             <header className="paper-header" style={{ height: headerHeight }}>
@@ -190,7 +197,10 @@ export function Paper({ record, body }: { record: DocumentRecord; body: string }
             ),
           )}
           {(layout.numbered || layout.footer) && (
-            <footer className="page-number" style={{ bottom: margin, left: margin, right: margin }}>
+            <footer
+              className="page-number"
+              style={{ bottom: margins.bottom * px, left: margins.left * px, right: margins.right * px }}
+            >
               {layout.footer}
               {layout.footer && layout.numbered ? ' · ' : ''}
               {layout.numbered && index + 1}

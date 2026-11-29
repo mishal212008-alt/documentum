@@ -1,6 +1,7 @@
-import { validLogo, type DocumentRecord } from './store'
+import { pageMargins, validLogo, type DocumentRecord } from './store'
 import { escape, listPrefix, readBlocks, type Run } from './rich'
 export type Format = 'docx' | 'pdf' | 'txt' | 'html'
+const millimetersToTwips = (value: number) => Math.round((value * 1440) / 25.4)
 const textType = 'text/plain;charset=utf-8'
 export const filename = (title: string) =>
   title
@@ -19,7 +20,8 @@ export function download(blob: Blob, name: string) {
 }
 
 export function htmlDocument(record: DocumentRecord, body: string) {
-  const { font, size, margin, line, indent, header, footer, logo } = record.layout
+  const { font, size, line, indent, header, footer, logo } = record.layout
+  const margins = pageMargins(record.layout)
   const image = safeLogo(logo)
   const paragraphs = readBlocks(body, record.rich)
     .map((block) => {
@@ -30,11 +32,11 @@ export function htmlDocument(record: DocumentRecord, body: string) {
         (run) =>
           `<span style="font-weight:${run.bold ? 'bold' : 'normal'};font-style:${run.italic ? 'italic' : 'normal'};text-decoration:${run.underline ? 'underline' : 'none'}">${escape(run.text)}</span>`,
       )
-      return `<p style="text-align:${block.align}">${escape(listPrefix(block))}${runs.join('') || '&nbsp;'}</p>`
+      return `<p style="text-align:${block.align};margin-left:${block.left ?? 0}mm;text-indent:${block.indent ?? indent}mm">${escape(listPrefix(block))}${runs.join('') || '&nbsp;'}</p>`
     })
     .join('')
   const numbers = record.layout.numbered ? '@bottom-center{content:counter(page)}' : ''
-  return `<!doctype html><html lang="ru"><meta charset="utf-8"><title>${escape(record.title)}</title><style>@page{size:A4;margin:${margin}mm;${numbers}}body{font:${size}pt/${line} ${font};max-width:166mm;margin:2rem auto;padding:0 1rem}p{margin:0;text-indent:${indent}mm;white-space:pre-wrap;overflow-wrap:anywhere}.break{break-after:page}img{max-width:45mm;max-height:16mm}table{border-collapse:collapse;width:100%}td{border:1px solid #666;padding:4px}header,footer{margin:.5em 0} @media print{body{margin:0;padding:0;max-width:none}}</style><body>${image ? `<img alt="Логотип" src="${image}">` : ''}${header ? `<header>${escape(header)}</header>` : ''}${paragraphs}${footer ? `<footer>${escape(footer)}</footer>` : ''}</body></html>`
+  return `<!doctype html><html lang="ru"><meta charset="utf-8"><title>${escape(record.title)}</title><style>@page{size:A4;margin:${margins.top}mm ${margins.right}mm ${margins.bottom}mm ${margins.left}mm;${numbers}}body{font:${size}pt/${line} ${font};max-width:166mm;margin:2rem auto;padding:0 1rem}p{margin:0;text-indent:${indent}mm;white-space:pre-wrap;overflow-wrap:anywhere}.break{break-after:page}img{max-width:45mm;max-height:16mm}table{border-collapse:collapse;width:100%}td{border:1px solid #666;padding:4px}header,footer{margin:.5em 0} @media print{body{margin:0;padding:0;max-width:none}}</style><body>${image ? `<img alt="Логотип" src="${image}">` : ''}${header ? `<header>${escape(header)}</header>` : ''}${paragraphs}${footer ? `<footer>${escape(footer)}</footer>` : ''}</body></html>`
 }
 export function printDocument(record: DocumentRecord, body: string) {
   const frame = document.createElement('iframe')
@@ -81,7 +83,8 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
   if (format === 'txt') return new Blob([body.replace(/\r?\n/g, '\r\n')], { type: textType })
   if (format === 'html') return new Blob([htmlDocument(record, body)], { type: 'text/html;charset=utf-8' })
   const blocks = readBlocks(body, record.rich)
-  const { margin, font, size, line, indent, numbered, header, footer, logo } = record.layout
+  const { font, size, line, indent, numbered, header, footer, logo } = record.layout
+  const margins = pageMargins(record.layout)
   const image = safeLogo(logo)
   if (format === 'docx') {
     const {
@@ -96,9 +99,7 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
       TableRow,
       TableCell,
       TextRun,
-      convertMillimetersToTwip,
     } = await import('docx')
-    const twip = convertMillimetersToTwip(margin)
     const imageData = image
       ? Uint8Array.from(atob(image.split(',')[1]), (char) => char.charCodeAt(0))
       : undefined
@@ -117,7 +118,12 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
           properties: {
             page: {
               size: { width: 11906, height: 16838 },
-              margin: { top: twip, bottom: twip, left: twip, right: twip },
+              margin: {
+                top: millimetersToTwips(margins.top),
+                bottom: millimetersToTwips(margins.bottom),
+                left: millimetersToTwips(margins.left),
+                right: millimetersToTwips(margins.right),
+              },
             },
           },
           headers: header
@@ -167,22 +173,23 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
                 })
               return new Paragraph({
                 alignment: block.align === 'justify' ? 'both' : block.align,
-                indent: { firstLine: convertMillimetersToTwip(indent) },
+                indent: {
+                  firstLine: millimetersToTwips(block.indent ?? indent),
+                  left: millimetersToTwips(block.left ?? 0),
+                },
                 children: [
                   ...(block.list ? [new TextRun(listPrefix(block))] : []),
                   ...block.runs.flatMap((run) =>
-                    run.text
-                      .split('\n')
-                      .map(
-                        (text, index) =>
-                          new TextRun({
-                            text,
-                            bold: run.bold,
-                            italics: run.italic,
-                            underline: run.underline ? {} : undefined,
-                            break: index ? 1 : undefined,
-                          }),
-                      ),
+                    run.text.split('\n').map(
+                      (text, index) =>
+                        new TextRun({
+                          text,
+                          bold: run.bold,
+                          italics: run.italic,
+                          underline: run.underline ? {} : undefined,
+                          break: index ? 1 : undefined,
+                        }),
+                    ),
                   ),
                 ],
               })
@@ -215,8 +222,8 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
   pdf.setFontSize(size)
   pdf.setProperties({ title: record.title })
   const step = ((size * 25.4) / 72) * line
-  const bodyStart = margin + (size * 25.4) / 72
-  const bottom = 297 - margin
+  const bodyStart = margins.top + (size * 25.4) / 72
+  const bottom = 297 - margins.bottom
   let y = bodyStart
   const addPage = () => {
     pdf.addPage()
@@ -225,7 +232,7 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
   if (image) {
     const proportions = pdf.getImageProperties(image)
     const scale = Math.min(42 / proportions.width, 15 / proportions.height)
-    pdf.addImage(image, margin, margin, proportions.width * scale, proportions.height * scale)
+    pdf.addImage(image, margins.left, margins.top, proportions.width * scale, proportions.height * scale)
     y += proportions.height * scale + 2
   }
   for (const block of blocks) {
@@ -240,14 +247,15 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
         body: block.rows,
         theme: 'grid',
         styles: { font: 'Document', fontSize: size, cellPadding: 2, textColor: [23, 23, 23] },
-        margin: { left: margin, right: margin, top: margin, bottom: margin },
+        margin: margins,
       })
       y = (pdf as typeof pdf & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + step
       continue
     }
-    const width = 210 - 2 * margin
+    const left = block.left ?? 0
+    const width = 210 - margins.left - margins.right - left
     const rows: { parts: { text: string; run: Run; width: number }[]; width: number; offset: number }[] = []
-    let row: (typeof rows)[number] = { parts: [], width: 0, offset: indent }
+    let row: (typeof rows)[number] = { parts: [], width: 0, offset: block.indent ?? indent }
     const advance = () => {
       rows.push(row)
       row = { parts: [], width: 0, offset: 0 }
@@ -277,7 +285,8 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
       if (y > bottom) addPage()
       const available = width - row.offset - row.width
       let x =
-        margin +
+        margins.left +
+        left +
         row.offset +
         (block.align === 'center' ? available / 2 : block.align === 'right' ? available : 0)
       const gaps = row.parts.filter((part) => /^\s+$/.test(part.text)).length
@@ -299,13 +308,16 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
   pdf.setFontSize(Math.min(10, size))
   for (let index = 1; index <= pdf.getNumberOfPages(); index++) {
     pdf.setPage(index)
-    if (header) pdf.text(header, margin, Math.max(6, margin - 5), { maxWidth: 210 - 2 * margin })
+    if (header)
+      pdf.text(header, margins.left, Math.max(6, margins.top - 5), {
+        maxWidth: 210 - margins.left - margins.right,
+      })
     if (numbered || footer)
       pdf.text(
         [footer, numbered ? index : undefined].filter(Boolean).join(' · '),
         105,
         Math.min(292, bottom + 5),
-        { align: 'center', maxWidth: 210 - 2 * margin },
+        { align: 'center', maxWidth: 210 - margins.left - margins.right },
       )
   }
   return pdf.output('blob')
