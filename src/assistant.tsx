@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { tasks } from './ai-tasks'
 
+import { assistantEnabled, requestAssistant } from './assistant-client'
+export { assistantEnabled } from './assistant-client'
+
 type Task = keyof typeof tasks
-const endpoint = import.meta.env.VITE_ASSISTANT_URL as string | undefined
 
 function redact(text: string) {
   return text
@@ -11,7 +13,6 @@ function redact(text: string) {
     .replace(/(?<!\d)\d{4}\s+\d{6}(?!\d)/g, '[номер документа]')
     .replace(/(?<!\d)(?:\d[ -]?){10,20}(?!\d)/g, '[идентификатор]')
 }
-export const assistantEnabled = Boolean(endpoint)
 
 export function Assistant({ body = '', insert }: { body?: string; insert?: (value: string) => void }) {
   const [text, setText] = useState('')
@@ -22,34 +23,13 @@ export function Assistant({ body = '', insert }: { body?: string; insert?: (valu
   const [failure, setFailure] = useState('')
   const [loading, setLoading] = useState(false)
   const submit = async () => {
-    if (!endpoint || !consent || !text.trim() || !token) return
+    if (!assistantEnabled || !consent || !text.trim() || !token) return
     setLoading(true)
     setResult('')
     setFailure('')
     setConsent(false)
     try {
-      const target = new URL(endpoint, location.href)
-      if (
-        target.protocol !== 'https:' &&
-        !(target.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(target.hostname))
-      )
-        throw new Error('Адрес серверного компонента должен использовать HTTPS')
-      const response = await fetch(target, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ task, text }),
-        signal: AbortSignal.timeout(60_000),
-        redirect: 'error',
-      })
-      if (!response.ok)
-        throw new Error(
-          response.status === 401
-            ? 'Код доступа отклонён сервером'
-            : response.status === 429
-              ? 'Подождите перед повторной отправкой'
-              : 'Сервер помощника не обработал запрос',
-        )
-      const data = await response.json()
+      const data = await requestAssistant(task, text, token)
       if (typeof data.text !== 'string' || !data.text.trim()) throw new Error('Сервер не вернул текст')
       setResult(data.text)
     } catch (error) {

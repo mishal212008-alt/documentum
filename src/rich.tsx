@@ -1,11 +1,15 @@
 import DOMPurify from 'dompurify'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import {
   AlignCenter,
   AlignJustify,
   AlignLeft,
   AlignRight,
   Bold,
+  BookOpen,
+  Mic,
+  Sparkles,
+  UserRound,
   Italic,
   List,
   ListOrdered,
@@ -14,6 +18,9 @@ import {
   Underline,
   Undo2,
 } from 'lucide-react'
+
+import { Declension, Dictation, Phrases, SmartText, type Scope } from './editor-tools'
+import { formatDocument, type PhraseLibrary } from './text-tools'
 
 export type Run = { text: string; bold?: boolean; italic?: boolean; underline?: boolean }
 export type Alignment = 'left' | 'center' | 'right' | 'justify'
@@ -205,13 +212,54 @@ export function RichEditor({
   body,
   rich,
   change,
+  dialog: Dialog,
+  notice,
+  phrases,
+  changePhrases,
 }: {
+  dialog: ComponentType<{ title: string; onClose: () => void; children: ReactNode }>
+  notice: (text: string) => void
+  phrases: PhraseLibrary
+  changePhrases: (library: PhraseLibrary) => void
   body: string
   rich?: string
   change: (rich: string, body: string) => void
 }) {
   const editor = useRef<HTMLDivElement>(null)
   const last = useRef<string | undefined>(undefined)
+  const remembered = useRef<{ range: Range; html: string } | null>(null)
+  const [tool, setTool] = useState<{
+    type: 'smart' | 'phrases' | 'name' | 'voice'
+    html: string
+    range?: Range
+  }>()
+  const remember = () => {
+    const root = editor.current
+    const selection = document.getSelection()
+    if (!root || !selection?.rangeCount) return
+    const range = selection.getRangeAt(0)
+    if (root.contains(range.startContainer) && root.contains(range.endContainer))
+      remembered.current = { range: range.cloneRange(), html: root.innerHTML }
+  }
+  useEffect(() => {
+    document.addEventListener('selectionchange', remember)
+    return () => document.removeEventListener('selectionchange', remember)
+  }, [])
+  const readFragment = (range: Range) => {
+    const fragment = document.createElement('div')
+    fragment.append(range.cloneContents())
+    return fragment.innerHTML
+  }
+  const snapshot = (html: string) => ({ html, original: plainBlocks(readBlocks('', html)) })
+  const openTool = (type: NonNullable<typeof tool>['type']) => {
+    const root = editor.current
+    if (!root) return
+    remember()
+    const saved = remembered.current
+    setTool({ type, html: root.innerHTML, range: saved?.html === root.innerHTML ? saved.range : undefined })
+  }
+  const closeTool = () => setTool(undefined)
+
   const content = rich === undefined ? textToRich(body) : sanitizeRich(rich)
   useEffect(() => {
     if (editor.current && last.current !== content) {
@@ -230,6 +278,45 @@ export function RichEditor({
     document.execCommand(name, false, value)
     persist()
   }
+  const applyTool = (scope: Scope | 'insert', value: string, markup = false) => {
+    const root = editor.current
+    if (
+      !root ||
+      !tool ||
+      root.innerHTML !== tool.html ||
+      (tool.range && (!root.contains(tool.range.startContainer) || !root.contains(tool.range.endContainer)))
+    ) {
+      notice('Текст изменился. Откройте инструмент повторно.')
+      closeTool()
+      return
+    }
+    const target = document.createRange()
+    const selected = tool.range
+    if (scope === 'document') target.selectNodeContents(root)
+    else if (selected) {
+      target.setStart(selected.startContainer, selected.startOffset)
+      target.setEnd(selected.endContainer, selected.endOffset)
+    } else {
+      target.selectNodeContents(root)
+      target.collapse(false)
+    }
+    if (scope === 'insert') target.collapse(false)
+    const selection = document.getSelection()
+    root.focus()
+    selection?.removeAllRanges()
+    selection?.addRange(target)
+    const atEnd = scope === 'insert' && !selected && root.textContent?.trim()
+    const content = markup ? sanitizeRich(value) : scope === 'document' || atEnd ? textToRich(value) : value
+    const commandName = markup || scope === 'document' || atEnd ? 'insertHTML' : 'insertText'
+    if (!document.execCommand(commandName, false, content)) {
+      notice('Браузер не смог вставить текст в редактор.')
+      return
+    }
+    persist()
+    closeTool()
+    requestAnimationFrame(() => root.focus({ preventScroll: true }))
+  }
+  const selected = tool?.range && !tool.range.collapsed ? snapshot(readFragment(tool.range)) : undefined
   return (
     <>
       <div className="rich-toolbar" role="toolbar" aria-label="Форматирование">
@@ -270,6 +357,68 @@ export function RichEditor({
           Разрыв страницы
         </button>
       </div>
+      <div className="button-row" aria-label="Инструменты текста">
+        {(
+          [
+            ['smart', 'Улучшить текст', Sparkles],
+            ['phrases', 'Формулировки', BookOpen],
+            ['name', 'Склонить ФИО', UserRound],
+            ['voice', 'Диктовка', Mic],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            className="secondary small"
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => openTool(id)}
+          >
+            <Icon size={16} /> {label}
+          </button>
+        ))}
+      </div>
+      {tool && (
+        <Dialog
+          title={
+            {
+              smart: 'Улучшить текст',
+              phrases: 'Библиотека формулировок',
+              name: 'Склонение ФИО',
+              voice: 'Диктовка',
+            }[tool.type]
+          }
+          onClose={closeTool}
+        >
+          {tool.type === 'smart' && (
+            <SmartText
+              initialScope={selected ? 'selection' : 'document'}
+              selected={selected}
+              whole={snapshot(tool.html)}
+              typography={(scope, paragraphs) => {
+                const fragment = document.createElement('div')
+                fragment.innerHTML = scope === 'selection' && selected ? selected.html : tool.html
+                formatDocument(fragment, paragraphs)
+                return snapshot(fragment.innerHTML)
+              }}
+              replace={applyTool}
+            />
+          )}
+          {tool.type === 'phrases' && (
+            <Phrases
+              library={phrases}
+              change={changePhrases}
+              insert={(value) => applyTool('insert', value)}
+            />
+          )}
+          {tool.type === 'name' && (
+            <Declension
+              selected={selected?.original ?? ''}
+              insert={(value) => applyTool(selected ? 'selection' : 'insert', value)}
+            />
+          )}
+          {tool.type === 'voice' && <Dictation insert={(value) => applyTool('insert', value)} />}
+        </Dialog>
+      )}
       <div
         ref={editor}
         className="rich-editor"
@@ -277,6 +426,8 @@ export function RichEditor({
         role="textbox"
         aria-label="Текст документа"
         aria-multiline="true"
+        spellCheck
+        lang="ru"
         onInput={persist}
         onPaste={(event) => {
           event.preventDefault()

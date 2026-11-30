@@ -70,6 +70,7 @@ import { bundleForm, bundles, deadlines, downloadBundle, exportCalendar, mappedV
 import { fillWord } from './docx-template'
 import { Calculator } from './calculator'
 import { Assistant, assistantEnabled } from './assistant'
+import { emptyPhraseLibrary, type PhraseLibrary } from './text-tools'
 import { RichEditor, textToRich } from './rich'
 import { Paper } from './paper'
 import { SecurityGate, VaultSettings } from './security'
@@ -77,6 +78,7 @@ import { decryptBackup, encryptedBackup } from './vault'
 import { structuralTemplates, structureFields } from './structure'
 import { DocumentTitle, MemoExamples, StructureControls } from './structure-controls'
 import { guideFor } from './document-guides'
+import { reviewDocument } from './document-review'
 import { documentContent } from './document-content'
 import './style.css'
 import { UpdateNotice, UpdateSettings } from './pwa-controls'
@@ -336,12 +338,16 @@ function Editor({
   close,
   notice,
   reloadTemplates,
+  phrases,
+  changePhrases,
 }: {
   record: DocumentRecord
   template: Template
   apply: (record: DocumentRecord) => Promise<void>
   close: () => void
   reloadTemplates: () => Promise<void>
+  phrases: PhraseLibrary
+  changePhrases: (library: PhraseLibrary) => void
   notice: (value: string) => void
 }) {
   const [tab, setTab] = useState<'form' | 'edit' | 'preview'>(
@@ -421,11 +427,18 @@ function Editor({
       notice('Не удалось сохранить документ')
     }
   }
-  const runExport = async (type: Format) => {
+  const review = reviewDocument(record, template, body)
+  const approveExport = () => {
     if (!body.trim()) {
       notice('Введите текст документа')
-      return
+      return false
     }
+    return (
+      review.length === 0 || confirm([`Проверка документа`, ...review, 'Продолжить экспорт?'].join('\n\n'))
+    )
+  }
+  const runExport = async (type: Format) => {
+    if (!approveExport()) return
     setBusy(true)
     try {
       download(
@@ -442,6 +455,7 @@ function Editor({
     }
   }
   const share = async () => {
+    if (!approveExport()) return
     setBusy(true)
     try {
       const file = new window.File(
@@ -761,6 +775,10 @@ function Editor({
               <RichEditor
                 body={body}
                 rich={rich}
+                dialog={Sheet}
+                notice={notice}
+                phrases={phrases}
+                changePhrases={changePhrases}
                 change={(rich, body) => set({ rich, body, edited: true })}
               />
             </>
@@ -770,6 +788,9 @@ function Editor({
         <aside className="editor-aside">
           <div className="panel export-panel">
             <h3>Документ</h3>
+            <button className="plain" onClick={() => openDetails('review')}>
+              <Check size={17} /> Проверить документ
+            </button>
             {useSource && <p className="tool-hint muted">Word использует исходное оформление шаблона.</p>}
             <label className="field">
               <span>Статус</span>
@@ -802,6 +823,33 @@ function Editor({
           )}
         </aside>
       </div>
+      {details === 'review' && (
+        <Sheet title="Проверка документа" onClose={() => setDetails('')}>
+          {review.length ? (
+            <ul>
+              {review.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          ) : (
+            <p>Заполнители и пропуски в проверяемых реквизитах не найдены.</p>
+          )}
+          <p className="tool-hint muted">
+            {record.edited
+              ? 'Текст изменён вручную. Проверьте реквизиты и структуру по предпросмотру.'
+              : 'Проверка учитывает выбранную структуру и заполнение полей.'}
+          </p>
+          <button
+            className="primary"
+            onClick={() => {
+              setTab('form')
+              setDetails('')
+            }}
+          >
+            К заполнению
+          </button>
+        </Sheet>
+      )}
       {details === 'guide' && guide && (
         <Sheet title="Памятка и примеры" onClose={() => setDetails('')}>
           <p>{guide.lead}</p>
@@ -914,7 +962,11 @@ function Editor({
             <button onClick={() => void share()} disabled={busy}>
               <Share2 size={18} /> Поделиться
             </button>
-            <button onClick={() => printDocument(formattedRecord, body)}>
+            <button
+              onClick={() => {
+                if (approveExport()) printDocument(formattedRecord, body)
+              }}
+            >
               <Printer size={18} /> Распечатать
             </button>
             <button
@@ -1499,6 +1551,8 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
               record={record}
               template={templateFor(record.templateId)}
               reloadTemplates={() => db.custom.toArray().then(setCustom)}
+              phrases={settings.phrases ?? emptyPhraseLibrary}
+              changePhrases={(phrases) => saveSettings({ phrases })}
               apply={apply}
               close={() => {
                 setActive('')

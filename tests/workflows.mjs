@@ -16,6 +16,29 @@ try {
     viewport: { width: 1280, height: 900 },
     acceptDownloads: true,
   })
+  await context.addInitScript(() => {
+    let attempt = 0
+    window.SpeechRecognition = class {
+      start() {
+        setTimeout(() => {
+          attempt++
+          if (attempt === 1) this.onerror?.({ error: 'not-allowed' })
+          else
+            this.onresult?.({
+              resultIndex: 0,
+              results: [{ isFinal: true, 0: { transcript: 'Распознанная фраза.' } }],
+            })
+          this.onend?.()
+        })
+      }
+      stop() {
+        this.onend?.()
+      }
+      abort() {
+        this.onend?.()
+      }
+    }
+  })
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -239,6 +262,71 @@ try {
     .locator('.paper')
     .getByText(/Секретарь.*____________/)
     .waitFor()
+  await nav('Шаблоны')
+  await main
+    .locator('.template-card')
+    .filter({ hasText: 'Универсальный документ' })
+    .getByRole('button', { name: 'Использовать' })
+    .click()
+  await button('Проверить документ').click()
+  await page
+    .getByRole('dialog')
+    .getByText(/включённые блоки без данных/)
+    .waitFor()
+  await page.getByRole('dialog').getByRole('button', { name: 'К заполнению' }).click()
+  await button('Редактор').click()
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller)
+  await context.setOffline(true)
+  const smartEditor = page.getByRole('textbox', { name: 'Текст документа', exact: true })
+  await smartEditor.fill('Письмо  - "запрос" от 2.3.2026')
+  await button('Улучшить текст').click()
+  await page.getByRole('button', { name: 'Показать результат' }).click()
+  assert.equal(
+    await page.getByLabel('Обработанный вариант').inputValue(),
+    'Письмо — «запрос» от 02.03.2026',
+  )
+  assert.match(await smartEditor.innerText(), /2\.3\.2026/)
+  await page.getByRole('button', { name: 'Применить изменения' }).click()
+  assert.match(await smartEditor.innerText(), /02\.03\.2026/)
+  await smartEditor.fill('Иванов Иван Иванович направил письмо')
+  await smartEditor.evaluate((editor) => {
+    const range = document.createRange()
+    const text = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT).nextNode()
+    range.setStart(text, 0)
+    range.setEnd(text, 'Иванов Иван Иванович'.length)
+    const selection = document.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await button('Склонить ФИО').click()
+  await page.getByRole('button', { name: 'Просклонять' }).click()
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('[role=dialog] input')].some(
+      (el) => el.value === 'Иванову Ивану Ивановичу',
+    ),
+  )
+  await page.getByRole('button', { name: 'Применить ФИО' }).click()
+  assert.match(await smartEditor.innerText(), /Иванову Ивану Ивановичу направил письмо/)
+  await button('Формулировки').click()
+  await page.getByRole('button', { name: 'Своя формулировка' }).click()
+  await page.getByLabel('Новая формулировка').fill('Просим проверить проект документа.')
+  await page.getByRole('button', { name: 'Сохранить формулировку' }).click()
+  await page.getByLabel('Поиск формулировок').fill('проект документа')
+  await page.getByRole('button', { name: 'В избранное', exact: true }).click()
+  await page.getByRole('button', { name: 'Избранное', exact: true }).click()
+  await page.getByRole('button', { name: 'Вставить', exact: true }).click()
+  assert.match(await smartEditor.innerText(), /Просим проверить проект документа/)
+  await context.setOffline(false)
+  await button('Диктовка').click()
+  await page.getByRole('button', { name: 'Начать диктовку' }).click()
+  await page.getByRole('alert').filter({ hasText: 'Нет доступа к микрофону' }).waitFor()
+  await page.getByRole('button', { name: 'Начать диктовку' }).click()
+  await page.waitForFunction(
+    () => document.querySelector('[role=dialog] textarea')?.value === 'Распознанная фраза.',
+  )
+  await page.getByLabel('Текст для вставки').fill('Ручной ввод вместо диктовки.')
+  await page.getByRole('button', { name: 'Вставить текст' }).click()
+  assert.match(await smartEditor.innerText(), /Ручной ввод вместо диктовки/)
   assert.deepEqual(errors, [])
   console.log(
     'DOCX-шаблон, редактор, PDF-таблица, колонтитулы, ICS, ZIP, справочники, расчёт, шифрование и блокировка — OK',

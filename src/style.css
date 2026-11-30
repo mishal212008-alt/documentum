@@ -1323,3 +1323,15 @@ select {
     bottom: calc(72px + env(safe-area-inset-bottom));
   }
 }
+
+.phrase-results {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+}
+
+.phrase-results p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}

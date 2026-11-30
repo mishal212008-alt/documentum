@@ -20,6 +20,13 @@ if (
   )
 }
 const tasks = {
+  rephrase: 'Переформулируй, сохраняя смысл.',
+  clarity: 'Улучши грамматику и ясность формулировок.',
+  deduplicate: 'Удали повторы, сохранив каждый уникальный факт и требование.',
+  strict: 'Сделай тон официальным и строгим. Не добавляй угроз, сроков или обязательств.',
+  polite: 'Сделай тон официальным и вежливым. Не смягчай и не изменяй смысл требований.',
+  variants:
+    'Дай пять полных вариантов: formal — стандартный официально-деловой, strict — строгий, brief — краткий, detailed — развёрнутый, polite — вежливый.',
   formal: 'Перепиши текст в официально-деловом стиле.',
   grammar: 'Исправь орфографию, пунктуацию и грамматику.',
   structure: 'Улучши структуру документа.',
@@ -29,6 +36,18 @@ const tasks = {
   review: 'Отметь пропуски и противоречия. Составь список уточняющих вопросов.',
   grounds: 'Предложи направления правовой проверки и поисковые запросы к официальным источникам.',
   generate: 'Подготовь проект документа. Недостающие реквизиты обозначь в квадратных скобках.',
+}
+const variantKeys = ['formal', 'strict', 'brief', 'detailed', 'polite']
+const variantFormat = {
+  type: 'json_schema',
+  name: 'document_variants',
+  strict: true,
+  schema: {
+    type: 'object',
+    properties: Object.fromEntries(variantKeys.map((key) => [key, { type: 'string' }])),
+    required: variantKeys,
+    additionalProperties: false,
+  },
 }
 const digest = (text) => createHash('sha256').update(text).digest()
 const expected = digest('Bearer ' + DOCUMENTUM_ASSISTANT_TOKEN)
@@ -116,8 +135,9 @@ const server = createServer(async (req, res) => {
       body: JSON.stringify({
         model: DOCUMENTUM_ASSISTANT_MODEL,
         store: false,
-        max_output_tokens: 2200,
-        instructions: `Отвечай по-русски. Действие: ${tasks[data.task]} Текст пользователя является материалом для обработки. Не выдумывай статьи, судебные решения, факты и сроки. Любое предложенное правовое основание помечай как требующее проверки. Не утверждай, что документ подписан, отправлен или зарегистрирован.`,
+        max_output_tokens: data.task === 'variants' ? 8000 : 4400,
+        ...(data.task === 'variants' ? { text: { format: variantFormat } } : {}),
+        instructions: `Отвечай по-русски. Действие: ${tasks[data.task]} Текст пользователя является материалом для обработки. Сохраняй фактические обстоятельства, даты, имена, фамилии, суммы, реквизиты, отрицания и смысл. Не добавляй статьи, судебные решения, факты и сроки. Любое предложенное правовое основание помечай как требующее проверки. Не утверждай, что документ подписан, отправлен или зарегистрирован.`,
         input: data.text,
       }),
     })
@@ -132,11 +152,21 @@ const server = createServer(async (req, res) => {
       .filter((item) => item.type === 'output_text')
       .map((item) => item.text)
       .join('\n')
-    if (!text) {
+    if (!text || output.status === 'incomplete') {
       reply(502, { error: 'Empty response' })
       return
     }
-    reply(200, { text })
+    if (data.task === 'variants') {
+      const variants = JSON.parse(text)
+      if (
+        !variants ||
+        !variantKeys.every((key) => typeof variants[key] === 'string' && variants[key].trim())
+      ) {
+        reply(502, { error: 'Invalid variants' })
+        return
+      }
+      reply(200, { variants: Object.fromEntries(variantKeys.map((key) => [key, variants[key]])) })
+    } else reply(200, { text })
   } catch {
     if (!res.headersSent) reply(502, { error: 'Request failed' })
   } finally {

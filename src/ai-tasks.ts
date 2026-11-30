@@ -1,9 +1,20 @@
-export const tasks = {
-  formal: 'Переписать в официально-деловом стиле',
-  grammar: 'Исправить ошибки',
-  structure: 'Улучшить структуру',
+export const editingTasks = {
+  grammar: 'Исправить орфографию и пунктуацию',
+  rephrase: 'Переформулировать',
+  formal: 'Перевести в официально-деловой стиль',
+  clarity: 'Сделать формулировку грамотнее',
   shorten: 'Сократить',
   expand: 'Расширить',
+  structure: 'Улучшить структуру',
+  deduplicate: 'Убрать повторения',
+  strict: 'Сделать формулировку строже',
+  polite: 'Сделать формулировку вежливее',
+  variants: 'Предложить пять вариантов',
+} as const
+
+const { variants: _variants, ...singleTextTasks } = editingTasks
+export const tasks = {
+  ...singleTextTasks,
   requests: 'Сформулировать требования',
   review: 'Проверить полноту и противоречия',
   grounds: 'Предложить правовые основания для проверки',

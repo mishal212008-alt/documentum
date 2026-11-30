@@ -1,3 +1,4 @@
+import { phraseCategories, type PhraseLibrary } from './text-tools'
 import type { DocumentBlock } from './structure'
 import Dexie, { type EntityTable } from 'dexie'
 import { vaultMiddleware, type VaultConfig } from './vault'
@@ -73,6 +74,7 @@ export type Settings = {
   profileId?: string
   order?: string[]
   folders?: string[]
+  phrases?: PhraseLibrary
 }
 export type Contact = {
   id: string
@@ -316,7 +318,17 @@ const validates: Record<(typeof tables)[number], (row: Record<string, unknown>) 
     validStrings(row.favorites) &&
     optionalString(row.profileId) &&
     (row.order === undefined || validStrings(row.order)) &&
-    (row.folders === undefined || validStrings(row.folders)),
+    (row.folders === undefined || validStrings(row.folders)) &&
+    (row.phrases === undefined ||
+      (isRecord(row.phrases) &&
+        validStrings(row.phrases.favorites) &&
+        Array.isArray(row.phrases.custom) &&
+        row.phrases.custom.every(
+          (phrase) =>
+            isRecord(phrase) &&
+            strings(phrase, ['id', 'text']) &&
+            phraseCategories.some((category) => category === phrase.category),
+        ))),
   custom: (row) => validCustomTemplate(row),
   contacts: (row) => strings(row, ['name', 'type', 'organization', 'address', 'details']),
   laws: (row) => strings(row, ['title', 'category', 'text', 'source', 'checked', 'note']),

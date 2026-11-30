@@ -16,7 +16,10 @@ globalThis.fetch=async(url,options)=>{
   if(url!=='https://api.openai.com/v1/responses')throw new Error('Unexpected endpoint')
   const request=JSON.parse(options.body)
   if(request.store!==false||request.input!=='Тестовый текст')throw new Error('Unexpected payload')
-  return Response.json({output:[{content:[{type:'output_text',text:'Тестовый ответ'}]}]})
+  const value = request.text?.format?.name === 'document_variants'
+    ? JSON.stringify({formal:'Официальный',strict:'Строгий',brief:'Краткий',detailed:'Развёрнутый',polite:'Вежливый'})
+    : 'Тестовый ответ'
+  return Response.json({output:[{content:[{type:'output_text',text:value}]}]})
 }
 await import(${JSON.stringify(entry)})
 `
@@ -57,6 +60,9 @@ try {
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('access-control-allow-origin'), origin)
   assert.deepEqual(await response.json(), { text: 'Тестовый ответ' })
+  const variants = await request({ task: 'variants', text: 'Тестовый текст' })
+  assert.equal(variants.status, 200)
+  assert.equal(Object.keys((await variants.json()).variants).length, 5)
   console.log('ИИ-компонент: проверки origin, токена, входных данных и мок-ответа провайдера — OK')
 } finally {
   server.kill()
