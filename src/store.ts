@@ -1,3 +1,4 @@
+import type { EventCard } from './automation'
 import { phraseCategories, type PhraseLibrary } from './text-tools'
 import type { DocumentBlock } from './structure'
 import Dexie, { type EntityTable } from 'dexie'
@@ -75,6 +76,8 @@ export type Settings = {
   order?: string[]
   folders?: string[]
   phrases?: PhraseLibrary
+  eventCard?: EventCard
+  autoDefaults?: { recipient?: string; organization?: string; layout?: Layout }
 }
 export type Contact = {
   id: string
@@ -317,6 +320,23 @@ const validates: Record<(typeof tables)[number], (row: Record<string, unknown>) 
     ['system', 'light', 'dark'].includes(String(row.theme)) &&
     validStrings(row.favorites) &&
     optionalString(row.profileId) &&
+    (row.eventCard === undefined ||
+      (isRecord(row.eventCard) &&
+        strings(row.eventCard, [
+          'name',
+          'date',
+          'time',
+          'place',
+          'organizers',
+          'attendees',
+          'goal',
+          'resources',
+        ]))) &&
+    (row.autoDefaults === undefined ||
+      (isRecord(row.autoDefaults) &&
+        optionalString(row.autoDefaults.recipient) &&
+        optionalString(row.autoDefaults.organization) &&
+        (row.autoDefaults.layout === undefined || validLayout(row.autoDefaults.layout)))) &&
     (row.order === undefined || validStrings(row.order)) &&
     (row.folders === undefined || validStrings(row.folders)) &&
     (row.phrases === undefined ||

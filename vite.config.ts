@@ -34,7 +34,7 @@ export default defineConfig({
         skipWaiting: false,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
-        globPatterns: ['**/*.{js,css,html,png,svg,ttf,txt}'],
+        globPatterns: ['**/*.{js,css,html,png,svg,ttf,txt,aff,dic}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
     }),

@@ -26,8 +26,6 @@ jobs:
       - uses: actions/configure-pages@v5
       - run: npm ci
       - run: npm run build
-        env:
-          VITE_ASSISTANT_URL: ${{ vars.DOCUMENTUM_ASSISTANT_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

@@ -394,10 +394,10 @@ export function RichEditor({
               initialScope={selected ? 'selection' : 'document'}
               selected={selected}
               whole={snapshot(tool.html)}
-              typography={(scope, paragraphs) => {
+              typography={(scope, paragraphs, rewrite) => {
                 const fragment = document.createElement('div')
                 fragment.innerHTML = scope === 'selection' && selected ? selected.html : tool.html
-                formatDocument(fragment, paragraphs)
+                formatDocument(fragment, paragraphs, rewrite)
                 return snapshot(fragment.innerHTML)
               }}
               replace={applyTool}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { listPrefix, readBlocks, type Alignment, type Run } from './rich'
 import { pageMargins, validLogo, type DocumentRecord } from './store'
 
@@ -35,7 +35,15 @@ function wrapRuns(runs: Run[], width: number, indent: number, measure: (run: Run
   return lines
 }
 
-export function Paper({ record, body }: { record: DocumentRecord; body: string }) {
+export function Paper({
+  record,
+  body,
+  report,
+}: {
+  record: DocumentRecord
+  body: string
+  report?: (warnings: string[]) => void
+}) {
   const container = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -134,6 +142,30 @@ export function Paper({ record, body }: { record: DocumentRecord; body: string }
     logo,
     px,
   ])
+
+  useEffect(() => {
+    if (!report) return
+    const warnings: string[] = []
+    const meaningful = (rows: PreviewRow[]) =>
+      rows.filter((row) => row.type === 'table-row' || row.runs.some((run) => run.text.trim()))
+    if (
+      pages.slice(1).some((page) => {
+        const rows = meaningful(page)
+        return (
+          rows.length > 0 &&
+          rows.every((row) => row.type === 'line' && row.runs.some((run) => /_{3,}/.test(run.text)))
+        )
+      })
+    )
+      warnings.push('Проверьте перенос подписи на отдельную страницу.')
+    if (
+      [...(container.current?.querySelectorAll<HTMLElement>('.paper') ?? [])].some(
+        (page) => page.scrollHeight > page.clientHeight + 3 || page.scrollWidth > page.clientWidth + 3,
+      )
+    )
+      warnings.push('В предпросмотре часть содержимого выходит за границы листа.')
+    report(warnings)
+  }, [pages, report])
 
   return (
     <div className="paper-wrap" ref={container}>

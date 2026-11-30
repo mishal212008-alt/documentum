@@ -174,6 +174,11 @@ export function Dictation({ insert }: { insert: (text: string) => void }) {
     setError('')
     try {
       const engine = new RecognitionService()
+      if (typeof engine.processLocally !== 'boolean') {
+        setError('Устройство не поддерживает локальную диктовку. Введите текст вручную.')
+        return
+      }
+      engine.processLocally = true
       engine.lang = 'ru-RU'
       engine.continuous = true
       engine.interimResults = false
@@ -209,7 +214,7 @@ export function Dictation({ insert }: { insert: (text: string) => void }) {
     <>
       <p className="tool-hint">
         {RecognitionService
-          ? 'Для распознавания браузер может отправлять аудио своему поставщику и требовать интернет. Микрофон включается после нажатия «Начать диктовку».'
+          ? 'Диктовка работает на устройстве при наличии локального языкового пакета. Микрофон включается после нажатия «Начать диктовку».'
           : 'Этот браузер не поддерживает распознавание речи. Введите текст вручную или используйте диктовку клавиатуры телефона.'}
       </p>
       {RecognitionService && (
@@ -349,7 +354,7 @@ export function SmartText({
   initialScope: Scope
   selected?: EditSnapshot
   whole: EditSnapshot
-  typography: (scope: Scope, paragraphs: boolean) => EditSnapshot
+  typography: (scope: Scope, paragraphs: boolean, rewrite?: (text: string) => string) => EditSnapshot
   replace: (scope: Scope, value: string, rich: boolean) => void
 }) {
   const [scope, selectScope] = useState(initialScope)
@@ -362,7 +367,7 @@ export function SmartText({
   const [options, setOptions] = useState<{ label: string; value: string; html?: string }[]>([])
   const [chosen, choose] = useState(0)
   const current = (scope === 'selection' ? selected : whole) ?? whole
-  const local = action === 'typography' || action === 'paragraphs'
+  const local = ['typography', 'paragraphs', 'formal-local', 'spelling'].includes(action)
   const proposal = options[chosen]
   const clear = () => {
     setOptions([])
@@ -373,6 +378,38 @@ export function SmartText({
   }
   const analyze = async () => {
     clear()
+    if (action === 'spelling') {
+      setBusy(true)
+      try {
+        const { checkSpelling } = await import('./local-language')
+        const unknown = await checkSpelling(current.original)
+        setError(
+          unknown.length
+            ? unknown
+                .map(
+                  (item) =>
+                    item.word + (item.suggestions.length ? ' → ' + item.suggestions.join(', ') : ''),
+                )
+                .join('; ')
+            : 'Незнакомых слов в проверяемой части текста нет.',
+        )
+      } catch {
+        setError('Не удалось запустить локальную проверку.')
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+    if (action === 'formal-local') {
+      const { formalSuggestions } = await import('./local-language')
+      const result = typography(scope, false, formalSuggestions)
+      if (result.html === current.html) {
+        setError('Известных разговорных оборотов и повторов не найдено.')
+        return
+      }
+      setOptions([{ label: 'Предложение по правилам', value: result.original, html: result.html }])
+      return
+    }
     if (local) {
       const result = typography(scope, action === 'paragraphs')
       if (result.html === current.html) {
@@ -433,13 +470,17 @@ export function SmartText({
         >
           <option value="typography">Пробелы, кавычки, тире и даты · офлайн</option>
           <option value="paragraphs">Оформление и пустые абзацы · офлайн</option>
-          <optgroup label="Обработка с ИИ">
-            {Object.entries(editingTasks).map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </optgroup>
+          <option value="formal-local">Разговорные обороты и повторы · офлайн</option>
+          <option value="spelling">Словарная проверка орфографии · офлайн</option>
+          {assistantEnabled && (
+            <optgroup label="Обработка с ИИ">
+              {Object.entries(editingTasks).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
       </label>
       <label className="field">

@@ -55,14 +55,18 @@ export function mappedValues(template: Template, values: Values): Values {
     }),
   )
 }
-export async function downloadBundle(items: DocumentRecord[], templateFor: (id: string) => Template) {
+export async function downloadBundle(
+  items: DocumentRecord[],
+  templateFor: (id: string) => Template,
+  format: 'docx' | 'pdf' = 'docx',
+) {
   const { default: JSZip } = await import('jszip')
   const zip = new JSZip()
   for (const [index, item] of items.entries()) {
     const { body, rich } = documentContent(item, templateFor(item.templateId))
     zip.file(
-      `${index + 1}. ${filename(item.title)}.docx`,
-      await (await exportBlob({ ...item, rich }, body, 'docx')).arrayBuffer(),
+      `${index + 1}. ${filename(item.title)}.${format}`,
+      await (await exportBlob({ ...item, rich }, body, format)).arrayBuffer(),
     )
   }
   download(await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'Комплект документов.zip')

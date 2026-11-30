@@ -159,7 +159,7 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
                   }),
                 ]
               : []),
-            ...blocks.map((block) => {
+            ...blocks.map((block, index) => {
               if (block.type === 'break') return new Paragraph({ pageBreakBefore: true })
               if (block.type === 'table')
                 return new Table({
@@ -173,6 +173,13 @@ export async function exportBlob(record: DocumentRecord, body: string, format: F
                 })
               return new Paragraph({
                 alignment: block.align === 'justify' ? 'both' : block.align,
+                keepLines: block.runs.some((run) => /_{3,}/.test(run.text)),
+                keepNext: blocks
+                  .slice(index + 1, index + 3)
+                  .some(
+                    (next) => next.type === 'paragraph' && next.runs.some((run) => /_{3,}/.test(run.text)),
+                  ),
+
                 indent: {
                   firstLine: millimetersToTwips(block.indent ?? indent),
                   left: millimetersToTwips(block.left ?? 0),

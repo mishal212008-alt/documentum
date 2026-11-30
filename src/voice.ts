@@ -1,5 +1,6 @@
 type RecognitionResult = { isFinal: boolean; 0: { transcript: string } }
 type Recognition = {
+  processLocally?: boolean
   lang: string
   continuous: boolean
   interimResults: boolean

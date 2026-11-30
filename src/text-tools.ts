@@ -2,6 +2,13 @@ export function polishTypography(text: string) {
   return text
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([,;!?])/g, '$1')
+    .replace(/([,;:])\1+/g, '$1')
+    .replace(/([!?])\1+/g, '$1')
+    .replace(/(?<![А-ЯЁа-яё])([А-ЯЁ])\.[ \t]*([А-ЯЁ])\.(?=[ \t]*[А-ЯЁа-яё]|[ \t]*$)/gu, '$1. $2.')
+    .replace(
+      /^(прошу|сообщаю|уведомляем|довожу до сведения)(?![А-ЯЁа-яё])/giu,
+      (text) => text[0].toLocaleUpperCase('ru-RU') + text.slice(1),
+    )
     .replace(/"([^"\n]+)"/g, '«$1»')
     .replace(/(^|\S) (?:--|–|-) (?=\S|$)/gm, '$1 — ')
     .replace(
@@ -18,10 +25,10 @@ export function polishTypography(text: string) {
     )
 }
 
-export function formatDocument(fragment: HTMLElement, paragraphs: boolean) {
+export function formatDocument(fragment: HTMLElement, paragraphs: boolean, rewrite = polishTypography) {
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    node.textContent = polishTypography(node.textContent ?? '')
+    node.textContent = rewrite(node.textContent ?? '')
   }
   if (!paragraphs) return
   let blank = false

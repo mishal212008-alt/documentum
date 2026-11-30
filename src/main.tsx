@@ -79,6 +79,7 @@ import { structuralTemplates, structureFields } from './structure'
 import { DocumentTitle, MemoExamples, StructureControls } from './structure-controls'
 import { guideFor } from './document-guides'
 import { reviewDocument } from './document-review'
+import { AutomaticComposer } from './automation-controls'
 import { documentContent } from './document-content'
 import './style.css'
 import { UpdateNotice, UpdateSettings } from './pwa-controls'
@@ -340,6 +341,7 @@ function Editor({
   reloadTemplates,
   phrases,
   changePhrases,
+  rememberLayout,
 }: {
   record: DocumentRecord
   template: Template
@@ -348,6 +350,7 @@ function Editor({
   reloadTemplates: () => Promise<void>
   phrases: PhraseLibrary
   changePhrases: (library: PhraseLibrary) => void
+  rememberLayout: (layout: Layout) => void
   notice: (value: string) => void
 }) {
   const [tab, setTab] = useState<'form' | 'edit' | 'preview'>(
@@ -416,6 +419,8 @@ function Editor({
       )
       return
     }
+    if (review.length && !confirm(['Проверка документа', ...review, 'Сохранить черновик?'].join('\n\n')))
+      return
     try {
       await apply({
         ...record,
@@ -927,6 +932,15 @@ function Editor({
             >
               <Bookmark size={18} /> Сохранить как шаблон
             </button>
+            <button
+              onClick={() => {
+                rememberLayout(record.layout)
+                setActions(false)
+                notice('Оформление сохранено для новых автоматических документов')
+              }}
+            >
+              <Bookmark size={18} /> Использовать оформление для новых документов
+            </button>
             <button onClick={() => void runExport('txt')} disabled={busy}>
               <FileText size={18} /> Скачать TXT
             </button>
@@ -1182,6 +1196,7 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
   const [category, setCategory] = useState('')
   const [active, setActive] = useState('')
   const [sheet, setSheet] = useState('')
+  const [autoContacts, setAutoContacts] = useState<Contact[]>([])
   const [profileEdit, setProfileEdit] = useState<Profile | null>(null)
   const [toast, notice] = useState('')
   const [reverse, setReverse] = useState(false)
@@ -1260,6 +1275,13 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
   const apply = async (next: DocumentRecord) => {
     setDocuments((items) => [next, ...items.filter((item) => item.id !== next.id)])
     await persistDocument(next)
+  }
+  const openAutomatic = () => {
+    setSheet('automatic')
+    void db.contacts
+      .toArray()
+      .then(setAutoContacts)
+      .catch(() => notice('Не удалось открыть справочник'))
   }
   const open = (id: string) => {
     setActive(id)
@@ -1553,6 +1575,9 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
               reloadTemplates={() => db.custom.toArray().then(setCustom)}
               phrases={settings.phrases ?? emptyPhraseLibrary}
               changePhrases={(phrases) => saveSettings({ phrases })}
+              rememberLayout={(layout) =>
+                saveSettings({ autoDefaults: { ...settings.autoDefaults, layout } })
+              }
               apply={apply}
               close={() => {
                 setActive('')
@@ -1618,8 +1643,8 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
                         Выберите шаблон, заполните реквизиты
                         <br className="desktop-break" /> и скачайте готовый файл в Word или PDF.
                       </p>
-                      <button className="hero-button" onClick={() => setSheet('create')}>
-                        <Plus size={20} /> Создать документ <ArrowRight size={17} />
+                      <button className="hero-button" onClick={openAutomatic}>
+                        <Plus size={20} /> Составить автоматически <ArrowRight size={17} />
                       </button>
                     </div>
                     <div className="hero-art" aria-hidden="true">
@@ -1991,9 +2016,43 @@ function App({ security }: { security: Parameters<typeof VaultSettings>[0]['secu
           </button>
         ))}
       </nav>
+      {sheet === 'automatic' && (
+        <Sheet title="Автоматическое составление" onClose={() => setSheet('')}>
+          <AutomaticComposer
+            profile={profile}
+            contacts={autoContacts}
+            savedEvent={settings.eventCard}
+            defaults={settings.autoDefaults}
+            saveEvent={(eventCard) => saveSettings({ eventCard })}
+            remember={(defaults) =>
+              saveSettings({ autoDefaults: { ...settings.autoDefaults, ...defaults } })
+            }
+            notice={notice}
+            save={async (records) => {
+              await db.transaction('rw', db.documents, () => db.documents.bulkAdd(records))
+              setDocuments((current) => [...records, ...current])
+              if (records.length === 1) open(records[0].id)
+              else {
+                navigate('archive')
+                setArchiveFilter('all')
+                notice(`Сохранено документов: ${records.length}`)
+              }
+            }}
+          />
+        </Sheet>
+      )}
       {sheet === 'create' && (
         <Sheet title="Создать документ" onClose={() => setSheet('')}>
           <div className="sheet-list">
+            <button onClick={openAutomatic}>
+              <Plus size={20} />
+              <span>
+                <strong>Составить автоматически</strong>
+                <small>Цель, мероприятие и необходимые действия</small>
+              </span>
+              <ChevronRight size={17} />
+            </button>
+
             {defaults.slice(0, 3).map((item) => {
               const id = item.id
               return (

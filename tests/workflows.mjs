@@ -19,6 +19,7 @@ try {
   await context.addInitScript(() => {
     let attempt = 0
     window.SpeechRecognition = class {
+      processLocally = false
       start() {
         setTimeout(() => {
           attempt++
